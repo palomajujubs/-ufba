@@ -1,0 +1,729 @@
+(function () {
+  "use strict";
+
+  var CHAVE = "integralizacao-bict-v1";
+  var CH_PADRAO = 68;
+  var POR_SEMESTRE = 5;
+  var STATUS = [
+    { id: "aprovado", nome: "Aprovado" },
+    { id: "dispensado", nome: "Dispensado / aproveitado" },
+    { id: "matriculado", nome: "Em curso" },
+    { id: "reprovado", nome: "Reprovado" },
+    { id: "trancado", nome: "Trancado / cancelado" },
+    { id: "desconhecido", nome: "A revisar" }
+  ];
+  var CONTA = { aprovado: true, dispensado: true };
+
+  function $(id) { return document.getElementById(id); }
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function esc(s) {
+    return String(s === null || s === undefined ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function h(n) { return Math.round(n).toLocaleString("pt-BR") + "\u00A0h"; }
+  function pct(a, b) { return b ? Math.min(100, (a / b) * 100) : 0; }
+  function pctTexto(a, b) { return Math.floor(pct(a, b)).toLocaleString("pt-BR") + "%"; }
+  var contadorId = 0;
+  function novoId() { contadorId += 1; return "d" + Date.now().toString(36) + contadorId; }
+  function chavePeriodo(p) {
+    var m = String(p || "").match(/(\d{4})\D*(\d)?/);
+    return m ? parseInt(m[1], 10) * 10 + parseInt(m[2] || "0", 10) : 99999;
+  }
+  function lerNota(v) {
+    var t = String(v === null || v === undefined ? "" : v).trim().replace(",", ".");
+    if (!t || t === "-" || t === "--") return null;
+    var n = parseFloat(t);
+    return isNaN(n) ? null : n;
+  }
+  function notaTexto(n) {
+    return n === null || n === undefined || n === "" ? "" : Number(n).toLocaleString("pt-BR", { maximumFractionDigits: 2 });
+  }
+
+  /* ---------- estado ---------- */
+
+  function novoEstado() {
+    return {
+      disciplinas: [],
+      config: clone(window.CURRICULO_PADRAO),
+      configPersonalizada: false,
+      percurso: { tipo: "grande", area: "", prefixos: "", codigos: "", obrigatorias: "", ch: 544 },
+      horas: { ac: 0, ext: 0 },
+      incluirCursando: true,
+      leitura: null
+    };
+  }
+
+  function carregar() {
+    try {
+      var bruto = localStorage.getItem(CHAVE);
+      if (!bruto) return null;
+      var e = JSON.parse(bruto);
+      var base = novoEstado();
+      Object.keys(base).forEach(function (k) { if (e[k] === undefined) e[k] = base[k]; });
+      if (!e.configPersonalizada || !e.config || !Array.isArray(e.config.blocos)) e.config = base.config;
+      return e;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  var salvarTimer = null;
+  function salvar() {
+    clearTimeout(salvarTimer);
+    salvarTimer = setTimeout(function () {
+      try { localStorage.setItem(CHAVE, JSON.stringify(estado)); } catch (err) { /* modo privado */ }
+    }, 150);
+  }
+
+  var estado = carregar() || novoEstado();
+
+  function nomesConhecidos() {
+    var mapa = {};
+    estado.config.blocos.forEach(function (b) {
+      (b.componentes || []).forEach(function (c) { mapa[Calculo.normCodigo(c.codigo)] = c; });
+    });
+    return mapa;
+  }
+
+  function blocoPorId(id) {
+    return estado.config.blocos.filter(function (b) { return b.id === id; })[0];
+  }
+
+  function opcoesCalculo(incluirCursando) {
+    return {
+      incluirMatriculadas: incluirCursando,
+      horasManuais: { ac: estado.horas.ac, ext: estado.horas.ext },
+      ac: estado.percurso.tipo === "ac" ? { codigos: estado.percurso.codigos + " " + estado.percurso.obrigatorias, prefixos: estado.percurso.prefixos } : null
+    };
+  }
+
+  /* ---------- leitura do histórico ---------- */
+
+  function mensagem(texto, tipo) {
+    var el = $("mensagem");
+    el.textContent = texto || "";
+    el.className = "mensagem" + (tipo ? " " + tipo : "");
+  }
+
+  function aplicarLeitura(r, origem) {
+    if (!r.disciplinas.length) {
+      mensagem("Não encontrei componentes curriculares em " + origem + ". Se o PDF for uma imagem escaneada, abra o histórico no SIGAA, copie o texto e use “Colar texto do histórico”.", "erro");
+      $("area-colar").hidden = false;
+      return;
+    }
+    if (estado.disciplinas.length && !confirm("Substituir os " + estado.disciplinas.length + " componentes que já estão na tabela pelos do novo histórico?")) {
+      mensagem("");
+      return;
+    }
+    var conhecidos = nomesConhecidos();
+    estado.disciplinas = r.disciplinas.map(function (d) {
+      var conhecido = conhecidos[d.codigo];
+      return {
+        id: novoId(),
+        periodo: d.periodo || "",
+        codigo: d.codigo,
+        nome: d.nome || (conhecido ? conhecido.nome : ""),
+        ch: d.ch || (conhecido ? conhecido.ch : null),
+        nota: d.nota,
+        situacao: d.situacao,
+        status: d.status,
+        bloco: "auto",
+        equivale: ""
+      };
+    });
+    estado.leitura = {
+      origem: origem,
+      pendentes: r.pendentes || [],
+      naoReconhecidas: r.naoReconhecidas || [],
+      resumo: r.resumo || []
+    };
+    salvar();
+    renderTudo();
+    var semCH = estado.disciplinas.filter(function (d) { return !d.ch; }).length;
+    mensagem("Li " + estado.disciplinas.length + " componentes de " + origem + "." +
+      (semCH ? " " + semCH + " estão sem carga horária: preencha na tabela." : " Confira a tabela abaixo."), "ok");
+    $("resultado").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function processarArquivo(arquivo) {
+    if (!arquivo) return;
+    mensagem("Lendo " + arquivo.name + "…");
+    Parser.lerArquivo(arquivo).then(function (r) {
+      aplicarLeitura(r, arquivo.name);
+    }).catch(function (err) {
+      console.error(err);
+      var rede = /import|fetch|module|network|Failed/i.test(String(err && err.message));
+      mensagem(rede
+        ? "Não consegui carregar o leitor de PDF (é preciso estar on-line). Você pode colar o texto do histórico."
+        : "Não consegui ler este arquivo (" + (err && err.message ? err.message : "erro desconhecido") + "). Tente colar o texto do histórico.", "erro");
+      $("area-colar").hidden = false;
+    });
+  }
+
+  /* ---------- resultado ---------- */
+
+  function medidor(feito, emCurso, exigido, rotulo, grande) {
+    var pf = pct(feito, exigido);
+    var pc = Math.max(0, Math.min(100 - pf, pct(emCurso, exigido)));
+    var descricao = rotulo + ": " + h(feito) + " de " + h(exigido) + (emCurso > 0 ? ", mais " + h(emCurso) + " em curso" : "");
+    return '<div class="medidor' + (grande ? " grande" : "") + '" role="img" aria-label="' + esc(descricao) + '" title="' + esc(descricao) + '">' +
+      '<span class="m-feito" style="width:' + pf.toFixed(2) + '%"></span>' +
+      (pc > 0 ? '<span class="m-curso" style="width:' + pc.toFixed(2) + '%"></span>' : "") +
+      "</div>";
+  }
+
+  var ICONE_OK = '<svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14"><path fill="currentColor" d="M6.2 11.4 2.8 8l-1.1 1.1 4.5 4.5 8.1-8.1-1.1-1.1z"/></svg>';
+  var ICONE_CURSO = '<svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14"><path fill="currentColor" d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1Zm0 12.5A5.5 5.5 0 1 1 8 2.5a5.5 5.5 0 0 1 0 11ZM8.75 4h-1.5v4.6l3.4 2 .75-1.3-2.65-1.55z"/></svg>';
+  var ICONE_PENDENTE = '<svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>';
+  var ICONE_ALERTA = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M8 1 0.5 14.5h15L8 1Zm.75 11.5h-1.5V11h1.5v1.5Zm0-3h-1.5V6h1.5v3.5Z"/></svg>';
+
+  function renderTotal(res, proj) {
+    var temCursando = estado.incluirCursando && proj.total > res.total;
+    var componentesAprovados = estado.disciplinas.filter(function (d) { return CONTA[d.status]; }).length;
+    var cr = Calculo.coeficiente(estado.disciplinas);
+
+    var base = temCursando ? proj : res;
+    var faltaDisciplinas = 0, faltaManual = 0;
+    estado.config.blocos.forEach(function (b) {
+      var r = base.blocos[b.id];
+      var falta = Math.max(0, r.exigido - r.contado);
+      if (b.tipo === "manual") faltaManual += falta; else faltaDisciplinas += falta;
+    });
+    var nComp = Math.ceil(faltaDisciplinas / CH_PADRAO);
+    var nSem = Math.ceil(nComp / POR_SEMESTRE);
+    var estimativa;
+    if (faltaDisciplinas <= 0 && faltaManual <= 0) {
+      estimativa = temCursando
+        ? "Se você for aprovado(a) nos componentes em curso, a carga horária da matriz estará completa."
+        : "Pela matriz configurada, a carga horária está completa. Confirme a integralização no SIGAA e no Colegiado.";
+    } else {
+      var partes = [];
+      if (faltaDisciplinas > 0) {
+        partes.push("cerca de <strong>" + nComp + " componente" + (nComp > 1 ? "s" : "") + " de 68\u00A0h</strong> (≈ " + nSem + " semestre" + (nSem > 1 ? "s" : "") + " com " + POR_SEMESTRE + " componentes)");
+      }
+      if (faltaManual > 0) partes.push("<strong>" + h(faltaManual) + "</strong> de atividades complementares/extensão");
+      estimativa = (temCursando ? "Depois dos componentes em curso, ainda faltarão " : "Faltam ") + partes.join(" e ") + ".";
+    }
+
+    $("painel-total").innerHTML =
+      '<div class="total-grade">' +
+        '<div class="total-numero">' +
+          '<p class="rotulo-hero">Carga horária integralizada</p>' +
+          '<p class="valor-hero">' + Math.round(res.total).toLocaleString("pt-BR") + '<span> h</span></p>' +
+          '<p class="de">de ' + h(res.exigido) + " · <strong>" + pctTexto(res.total, res.exigido) + "</strong></p>" +
+        "</div>" +
+        '<div class="total-barra">' +
+          medidor(res.total, temCursando ? proj.total - res.total : 0, res.exigido, "Carga horária total", true) +
+          '<ul class="legenda">' +
+            '<li><span class="chave feito"></span>Integralizado</li>' +
+            (temCursando ? '<li><span class="chave curso"></span>Em curso</li>' : "") +
+            '<li><span class="chave trilha"></span>A cumprir</li>' +
+          "</ul>" +
+          '<p class="estimativa">' + estimativa + "</p>" +
+        "</div>" +
+        '<dl class="estatisticas">' +
+          "<div><dt>Faltam</dt><dd>" + h(res.pendente) + "</dd></div>" +
+          (temCursando ? "<div><dt>Com os em curso</dt><dd>" + h(proj.total) + " <small>(" + pctTexto(proj.total, proj.exigido) + ")</small></dd></div>" : "") +
+          "<div><dt>CR estimado</dt><dd>" + (cr === null ? "—" : cr.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })) + "</dd></div>" +
+          "<div><dt>Componentes aprovados</dt><dd>" + componentesAprovados + "</dd></div>" +
+        "</dl>" +
+      "</div>";
+  }
+
+  function renderBlocos(res, proj) {
+    var html = '<h2>Por bloco da matriz</h2><ul class="lista-blocos">';
+    estado.config.blocos.forEach(function (b) {
+      var r = res.blocos[b.id];
+      if (!r.exigido) return;
+      var rp = proj.blocos[b.id];
+      var emCurso = estado.incluirCursando ? Math.max(0, rp.contado - r.contado) : 0;
+      var falta = Math.max(0, r.exigido - r.contado);
+      var rodape;
+      if (falta <= 0) {
+        rodape = '<span class="selo ok">' + ICONE_OK + "Concluído</span>";
+      } else {
+        var nComp = Math.ceil(falta / CH_PADRAO);
+        rodape = '<span class="falta">Faltam ' + h(falta) +
+          (b.tipo === "manual" ? "" : " · ~" + nComp + " componente" + (nComp > 1 ? "s" : "") + " de 68\u00A0h") + "</span>" +
+          (emCurso > 0 ? '<span class="selo curso">' + ICONE_CURSO + h(emCurso) + " em curso</span>" : "");
+      }
+      var extra = "";
+      if (b.tipo === "livre" && r.recebido > 0) {
+        extra = '<p class="dica">Inclui ' + h(Math.min(r.recebido, r.contado)) + " que excederam outros blocos.</p>";
+      }
+      if (b.tipo === "manual") {
+        extra = '<p class="dica">Horas informadas no passo 2' + (b.id === "ac" ? " (e componentes marcados em <em>Contar em</em>)" : "") + ".</p>";
+      }
+      html += '<li class="bloco">' +
+        '<div class="bloco-topo"><span class="bloco-nome">' + esc(b.nome) + '</span><span class="bloco-valor"><strong>' +
+          Math.round(r.contado).toLocaleString("pt-BR") + "</strong> / " + h(r.exigido) + "</span></div>" +
+        medidor(r.contado, emCurso, r.exigido, b.nome, false) +
+        '<div class="bloco-rodape">' + rodape + "</div>" + extra +
+        "</li>";
+    });
+    html += "</ul>";
+    if (res.excedente > 0) {
+      html += '<p class="dica excedente">' + h(res.excedente) + " cursadas além do exigido não entram na conta. Até 120\u00A0h de componentes cursados além da carga mínima podem valer como Atividades Complementares (Res. 01/2009 da Congregação do IHAC): marque-os em <em>Contar em → Atividades complementares</em>.</p>";
+    }
+    $("painel-blocos").innerHTML = html;
+  }
+
+  function renderObrigatorias(res) {
+    var cumpridas = res.obrigatorias.filter(function (o) { return o.cumpridaPor; }).length;
+    var html = '<h2>Obrigatórios <span class="contagem">' + cumpridas + "/" + res.obrigatorias.length + "</span></h2><ul class=\"checklist\">";
+    res.obrigatorias.forEach(function (o) {
+      var classe, icone, info;
+      if (o.cumpridaPor) {
+        classe = "ok"; icone = ICONE_OK;
+        info = (o.cumpridaPor.status === "dispensado" ? "Dispensado" : "Aprovado") + (o.cumpridaPor.periodo ? " em " + esc(o.cumpridaPor.periodo) : "");
+      } else if (o.emCurso) {
+        classe = "curso"; icone = ICONE_CURSO; info = "Em curso" + (o.emCurso.periodo ? " (" + esc(o.emCurso.periodo) + ")" : "");
+      } else {
+        classe = "pendente"; icone = ICONE_PENDENTE; info = "Pendente";
+      }
+      html += '<li class="' + classe + '"><span class="icone">' + icone + '</span><span class="cod">' + esc(o.componente.codigo) +
+        '</span><span class="nome">' + esc(o.componente.nome) + '</span><span class="info">' + info + "</span></li>";
+    });
+    html += "</ul>";
+    $("painel-obrigatorias").innerHTML = html;
+  }
+
+  function renderAC() {
+    var painel = $("painel-ac");
+    var p = estado.percurso;
+    if (p.tipo !== "ac") { painel.hidden = true; return; }
+    painel.hidden = false;
+    var area = (window.AREAS_CONCENTRACAO.filter(function (a) { return a.id === p.area; })[0] || {}).nome || "Área de Concentração";
+    var prog = Calculo.progressoAC(estado.disciplinas, p);
+    var exigido = Number(p.ch) || 0;
+    var html = "<h2>" + esc(area) + "</h2>";
+    if (exigido > 0) {
+      html += '<div class="bloco-topo"><span class="bloco-nome">Componentes da AC</span><span class="bloco-valor"><strong>' +
+        Math.round(Math.min(prog.horas, exigido)).toLocaleString("pt-BR") + "</strong> / " + h(exigido) + "</span></div>" +
+        medidor(Math.min(prog.horas, exigido), estado.incluirCursando ? prog.emCurso : 0, exigido, "Área de Concentração", false);
+    } else {
+      html += "<p>" + h(prog.horas) + " em componentes da AC.</p>";
+    }
+    var obrig = Calculo.listaDeTexto(p.obrigatorias);
+    if (obrig.length) {
+      html += prog.obrigatoriasPendentes.length
+        ? '<p class="dica">Obrigatórios da AC pendentes: <strong>' + prog.obrigatoriasPendentes.map(esc).join(", ") + "</strong></p>"
+        : '<p class="dica"><span class="selo ok">' + ICONE_OK + "Obrigatórios da AC cumpridos</span></p>";
+    } else {
+      html += '<p class="dica">Informe os obrigatórios da AC no passo 2 para acompanhar o que falta.</p>';
+    }
+    html += '<p class="dica">Conta as horas aprovadas em componentes que casam com os códigos e prefixos informados. Eles entram na integralização como Optativas de C&amp;T.</p>';
+    painel.innerHTML = html;
+  }
+
+  function renderAlertas(res, proj) {
+    var itens = [];
+    var leitura = estado.leitura || {};
+
+    var revisar = estado.disciplinas.filter(function (d) { return d.status === "desconhecido"; });
+    if (revisar.length) itens.push("<strong>" + revisar.length + " componente(s)</strong> com situação “A revisar” não estão sendo contados.");
+
+    var semCH = estado.disciplinas.filter(function (d) { return (CONTA[d.status] || d.status === "matriculado") && !(Number(d.ch) > 0); });
+    if (semCH.length) itens.push("Sem carga horária: <strong>" + semCH.map(function (d) { return esc(d.codigo); }).join(", ") + "</strong>. Preencha a CH na tabela.");
+
+    var hacLivre = estado.disciplinas.filter(function (d) {
+      var dest = proj.destinos[d.id];
+      var cod = Calculo.normCodigo(d.equivale || d.codigo);
+      if (dest !== "livre" || d.bloco !== "auto" || cod.indexOf("HAC") !== 0) return false;
+      return !estado.config.blocos.some(function (b) {
+        return b.tipo !== "livre" && b.tipo !== "manual" && Calculo.aceita(b, cod, null);
+      });
+    });
+    if (hacLivre.length) {
+      itens.push("<strong>" + hacLivre.map(function (d) { return esc(d.codigo); }).join(", ") + "</strong> " + (hacLivre.length > 1 ? "foram contados" : "foi contado") +
+        " como Livre escolha: componentes HAC fora das listas oficiais devem ser consultados no Colegiado. Se ele classificar de outro jeito, mude em <em>Contar em</em>.");
+    }
+
+    var repetidas = estado.disciplinas.filter(function (d) { return res.destinos[d.id] === "repetida"; });
+    if (repetidas.length) {
+      itens.push("Aprovado(s) mais de uma vez, contado(s) só uma: <strong>" + repetidas.map(function (d) { return esc(d.codigo); }).join(", ") + "</strong>.");
+    }
+
+    if (leitura.pendentes && leitura.pendentes.length) {
+      itens.push("O próprio histórico lista como obrigatório(s) pendente(s): <strong>" + leitura.pendentes.map(function (p) { return esc(p.codigo); }).join(", ") + "</strong>.");
+    }
+
+    var detalhes = "";
+    if (leitura.resumo && leitura.resumo.length) {
+      detalhes += '<details><summary>Totais que aparecem no histórico (para conferir)</summary><pre>' + leitura.resumo.map(esc).join("\n") + "</pre></details>";
+    }
+    if (leitura.naoReconhecidas && leitura.naoReconhecidas.length) {
+      detalhes += "<details><summary>" + leitura.naoReconhecidas.length + " linha(s) com código de componente que não consegui interpretar</summary><pre>" +
+        leitura.naoReconhecidas.map(esc).join("\n") + "</pre><p class=\"dica\">Se alguma for um componente cursado, adicione-o pela última linha da tabela.</p></details>";
+    }
+
+    var painel = $("painel-alertas");
+    if (!itens.length && !detalhes) { painel.hidden = true; return; }
+    painel.hidden = false;
+    painel.innerHTML = "<h2>Pontos de atenção</h2>" +
+      (itens.length ? '<ul class="alertas">' + itens.map(function (t) { return '<li><span class="icone">' + ICONE_ALERTA + "</span><span>" + t + "</span></li>"; }).join("") + "</ul>" : "") +
+      detalhes;
+  }
+
+  /* ---------- tabela ---------- */
+
+  function opcoesStatus(sel) {
+    return STATUS.map(function (s) {
+      return '<option value="' + s.id + '"' + (s.id === sel ? " selected" : "") + ">" + s.nome + "</option>";
+    }).join("");
+  }
+
+  function opcoesBloco(sel) {
+    var html = '<option value="auto"' + (sel === "auto" || !sel ? " selected" : "") + ">Automático</option>";
+    estado.config.blocos.forEach(function (b) {
+      if (b.tipo === "manual" && b.id !== "ac" && !(Number(b.ch) > 0)) return;
+      html += '<option value="' + esc(b.id) + '"' + (sel === b.id ? " selected" : "") + ">" + esc(b.curto || b.nome) + "</option>";
+    });
+    html += '<option value="ignorar"' + (sel === "ignorar" ? " selected" : "") + ">Não contar</option>";
+    return html;
+  }
+
+  function descricaoDestino(d, res, proj) {
+    if (d.bloco === "ignorar") return "não conta";
+    if (!CONTA[d.status] && d.status !== "matriculado") return "não conta";
+    var destino = CONTA[d.status] ? res.destinos[d.id] : proj.destinos[d.id];
+    var sufixo = d.status === "matriculado" ? " (em curso)" : "";
+    if (!destino) return d.status === "matriculado" ? "em curso" : "não conta";
+    if (destino === "repetida") return "repetida, não conta";
+    if (destino === "excedente") return "excedente";
+    var b = blocoPorId(destino);
+    return (b ? b.curto || b.nome : destino) + sufixo;
+  }
+
+  function linhaTabela(d) {
+    return '<tr data-id="' + esc(d.id) + '" class="st-' + esc(d.status) + '">' +
+      '<td><input type="text" data-campo="periodo" value="' + esc(d.periodo) + '" aria-label="Período" size="6"></td>' +
+      '<td><input type="text" data-campo="codigo" value="' + esc(d.codigo) + '" aria-label="Código" size="7" class="mono"></td>' +
+      '<td class="col-nome" title="' + esc(d.nome) + '">' + (esc(d.nome) || '<span class="sem-nome">—</span>') + '</td>' +
+      '<td class="num"><input type="number" data-campo="ch" value="' + esc(d.ch === null ? "" : d.ch) + '" min="0" aria-label="Carga horária"></td>' +
+      '<td class="num"><input type="text" data-campo="nota" value="' + esc(notaTexto(d.nota)) + '" aria-label="Nota" size="4" inputmode="decimal"></td>' +
+      '<td><select data-campo="status" aria-label="Situação">' + opcoesStatus(d.status) + "</select></td>" +
+      '<td><select data-campo="bloco" aria-label="Contar em">' + opcoesBloco(d.bloco) + '</select></td>' +
+      '<td><input type="text" data-campo="equivale" value="' + esc(d.equivale) + '" aria-label="Equivale a" size="7" class="mono" placeholder="—"></td>' +
+      '<td><button type="button" class="remover" data-acao="remover" aria-label="Remover ' + esc(d.codigo) + '" title="Remover">×</button></td>' +
+      "</tr>";
+  }
+
+  function renderTabela() {
+    var ordenadas = estado.disciplinas
+      .map(function (d, i) { return { d: d, i: i }; })
+      .sort(function (a, b) { return chavePeriodo(a.d.periodo) - chavePeriodo(b.d.periodo) || a.i - b.i; });
+    document.querySelector("#tabela tbody").innerHTML = ordenadas.map(function (x) { return linhaTabela(x.d); }).join("");
+    aplicarFiltro();
+  }
+
+  function atualizarDestinos(res, proj) {
+    var porId = {};
+    estado.disciplinas.forEach(function (d) { porId[d.id] = d; });
+    var linhas = document.querySelectorAll("#tabela tbody tr");
+    for (var i = 0; i < linhas.length; i++) {
+      var d = porId[linhas[i].getAttribute("data-id")];
+      if (!d) continue;
+      var texto = descricaoDestino(d, res, proj);
+      var sel = linhas[i].querySelector('select[data-campo="bloco"]');
+      sel.options[0].textContent = "Auto: " + texto;
+      sel.title = d.bloco === "auto" ? "Automático: " + texto : "";
+      linhas[i].className = "st-" + d.status + (/não conta|excedente/.test(texto) ? " nao-conta" : "");
+    }
+    var total = estado.disciplinas.length;
+    var contando = estado.disciplinas.filter(function (d) { return CONTA[d.status] && res.destinos[d.id] && ["repetida", "excedente", "ignorar"].indexOf(res.destinos[d.id]) < 0; }).length;
+    $("resumo-tabela").textContent = total + " componente" + (total === 1 ? "" : "s") + " no histórico · " + contando + " contando para a integralização" +
+      (estado.leitura && estado.leitura.origem ? " · lido de " + estado.leitura.origem : "");
+  }
+
+  function aplicarFiltro() {
+    var termo = $("filtro").value.trim().toLowerCase();
+    var porId = {};
+    estado.disciplinas.forEach(function (d) { porId[d.id] = d; });
+    var linhas = document.querySelectorAll("#tabela tbody tr");
+    for (var i = 0; i < linhas.length; i++) {
+      var d = porId[linhas[i].getAttribute("data-id")];
+      var alvo = d ? (d.codigo + " " + d.nome + " " + d.periodo + " " + d.equivale).toLowerCase() : "";
+      linhas[i].hidden = !!termo && alvo.indexOf(termo) < 0;
+    }
+  }
+
+  /* ---------- matriz curricular (configuração) ---------- */
+
+  function renderConfig() {
+    var html = "";
+    estado.config.blocos.forEach(function (b, i) {
+      html += '<fieldset class="config-bloco" data-indice="' + i + '"><legend>' + esc(b.nome) + "</legend>" +
+        '<div class="grade-config">' +
+          '<label><span class="rotulo">Nome</span><input type="text" data-cfg="nome" value="' + esc(b.nome) + '"></label>' +
+          '<label><span class="rotulo">Carga horária exigida (h)</span><input type="number" min="0" data-cfg="ch" value="' + esc(b.ch) + '"></label>' +
+        "</div>";
+      if (b.descricao) html += '<p class="dica">' + esc(b.descricao) + "</p>";
+      if (b.tipo === "lista") {
+        html += '<label><span class="rotulo">Componentes (um por linha: CÓDIGO | Nome | CH)</span>' +
+          '<textarea rows="7" data-cfg="componentes" spellcheck="false" class="mono">' +
+          esc((b.componentes || []).map(function (c) { return c.codigo + " | " + c.nome + " | " + c.ch; }).join("\n")) + "</textarea></label>" +
+          '<p class="dica">A carga horária exigida deste bloco é a soma das CH da lista.</p>';
+      } else if (b.tipo === "regra") {
+        html += '<div class="grade-config">' +
+          '<label><span class="rotulo">Prefixos de código aceitos</span><textarea rows="2" data-cfg="prefixos" spellcheck="false" class="mono">' + esc((b.prefixos || []).join(", ")) + "</textarea></label>" +
+          '<label><span class="rotulo">Códigos aceitos</span><textarea rows="2" data-cfg="codigos" spellcheck="false" class="mono">' + esc((b.codigos || []).join(", ")) + "</textarea></label>" +
+          "</div>" +
+          '<label><span class="rotulo">Códigos que não contam aqui</span><input type="text" data-cfg="excluir" class="mono" value="' + esc((b.excluir || []).join(", ")) + '"></label>';
+      }
+      html += "</fieldset>";
+    });
+    $("config-blocos").innerHTML = html;
+  }
+
+  function mudarConfig(evento) {
+    var alvo = evento.target;
+    var campo = alvo.getAttribute("data-cfg");
+    if (!campo) return;
+    var fs = alvo.closest(".config-bloco");
+    var b = estado.config.blocos[Number(fs.getAttribute("data-indice"))];
+    if (campo === "nome") b.nome = alvo.value.trim() || b.nome;
+    else if (campo === "ch") b.ch = Math.max(0, Number(alvo.value) || 0);
+    else if (campo === "prefixos" || campo === "codigos" || campo === "excluir") b[campo] = Calculo.listaDeTexto(alvo.value);
+    else if (campo === "componentes") {
+      b.componentes = alvo.value.split("\n").map(function (linha) {
+        var partes = linha.split("|").map(function (s) { return s.trim(); });
+        var cod = Calculo.normCodigo(partes[0]);
+        if (!cod) return null;
+        return { codigo: cod, nome: partes[1] || cod, ch: Number(partes[2]) || CH_PADRAO };
+      }).filter(Boolean);
+      b.ch = b.componentes.reduce(function (s, c) { return s + c.ch; }, 0);
+      var campoCH = fs.querySelector('[data-cfg="ch"]');
+      if (campoCH) campoCH.value = b.ch;
+    }
+    estado.configPersonalizada = true;
+    if (campo === "nome") fs.querySelector("legend").textContent = b.nome;
+    salvar();
+    renderTabela();
+    atualizar();
+  }
+
+  /* ---------- percurso ---------- */
+
+  function renderPercurso() {
+    var p = estado.percurso;
+    var radios = document.querySelectorAll('input[name="percurso"]');
+    for (var i = 0; i < radios.length; i++) radios[i].checked = radios[i].value === p.tipo;
+    $("campos-ac").hidden = p.tipo !== "ac";
+    $("ac-area").innerHTML = '<option value="">Escolha a área…</option>' + window.AREAS_CONCENTRACAO.map(function (a) {
+      return '<option value="' + a.id + '"' + (a.id === p.area ? " selected" : "") + ">" + esc(a.nome) + "</option>";
+    }).join("");
+    $("ac-prefixos").value = p.prefixos || "";
+    $("ac-codigos").value = p.codigos || "";
+    $("ac-obrigatorias").value = p.obrigatorias || "";
+    $("ac-ch").value = p.ch || "";
+    $("horas-ac").value = estado.horas.ac || 0;
+    $("horas-ext").value = estado.horas.ext || 0;
+    var ext = blocoPorId("ext");
+    $("campo-ext").hidden = !(ext && Number(ext.ch) > 0);
+    $("incluir-cursando").checked = !!estado.incluirCursando;
+  }
+
+  /* ---------- ciclo principal ---------- */
+
+  function atualizar() {
+    var temDados = estado.disciplinas.length > 0;
+    $("resultado").hidden = !temDados;
+    $("painel-disciplinas").hidden = !temDados;
+    $("campo-ext").hidden = !(blocoPorId("ext") && Number(blocoPorId("ext").ch) > 0);
+    if (!temDados) return;
+    var res = Calculo.calcular(estado.disciplinas, estado.config, opcoesCalculo(false));
+    var proj = Calculo.calcular(estado.disciplinas, estado.config, opcoesCalculo(true));
+    renderTotal(res, proj);
+    renderBlocos(res, proj);
+    renderObrigatorias(res);
+    renderAC();
+    renderAlertas(res, proj);
+    atualizarDestinos(res, proj);
+  }
+
+  function renderTudo() {
+    renderPercurso();
+    renderConfig();
+    renderTabela();
+    atualizar();
+  }
+
+  /* ---------- eventos ---------- */
+
+  function ligarEventos() {
+    $("arquivo").addEventListener("change", function (e) {
+      processarArquivo(e.target.files[0]);
+      e.target.value = "";
+    });
+
+    var zona = $("soltar");
+    ["dragenter", "dragover"].forEach(function (tipo) {
+      zona.addEventListener(tipo, function (e) { e.preventDefault(); zona.classList.add("ativa"); });
+    });
+    ["dragleave", "drop"].forEach(function (tipo) {
+      zona.addEventListener(tipo, function (e) { e.preventDefault(); zona.classList.remove("ativa"); });
+    });
+    zona.addEventListener("drop", function (e) {
+      var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      processarArquivo(f);
+    });
+    // Evita que soltar o arquivo fora da área abra o PDF no lugar do site.
+    window.addEventListener("dragover", function (e) { e.preventDefault(); });
+    window.addEventListener("drop", function (e) { e.preventDefault(); });
+
+    $("botao-colar").addEventListener("click", function () {
+      var area = $("area-colar");
+      area.hidden = !area.hidden;
+      if (!area.hidden) $("texto-colado").focus();
+    });
+    $("botao-ler-texto").addEventListener("click", function () {
+      var texto = $("texto-colado").value;
+      if (!texto.trim()) { mensagem("Cole o texto do histórico antes.", "erro"); return; }
+      aplicarLeitura(Parser.analisar(texto), "texto colado");
+    });
+    $("botao-exemplo").addEventListener("click", function () {
+      aplicarLeitura(Parser.analisar(window.HISTORICO_EXEMPLO), "histórico de exemplo (fictício)");
+    });
+
+    // Percurso
+    var radios = document.querySelectorAll('input[name="percurso"]');
+    for (var i = 0; i < radios.length; i++) {
+      radios[i].addEventListener("change", function (e) {
+        estado.percurso.tipo = e.target.value;
+        $("campos-ac").hidden = estado.percurso.tipo !== "ac";
+        salvar(); atualizar();
+      });
+    }
+    $("ac-area").addEventListener("change", function (e) {
+      var area = window.AREAS_CONCENTRACAO.filter(function (a) { return a.id === e.target.value; })[0];
+      estado.percurso.area = e.target.value;
+      if (area) {
+        estado.percurso.prefixos = area.prefixos.join(", ");
+        estado.percurso.codigos = area.codigos.join(", ");
+        $("ac-prefixos").value = estado.percurso.prefixos;
+        $("ac-codigos").value = estado.percurso.codigos;
+      }
+      salvar(); atualizar();
+    });
+    [["ac-prefixos", "prefixos"], ["ac-codigos", "codigos"], ["ac-obrigatorias", "obrigatorias"], ["ac-ch", "ch"]].forEach(function (par) {
+      $(par[0]).addEventListener("change", function (e) {
+        estado.percurso[par[1]] = par[1] === "ch" ? Math.max(0, Number(e.target.value) || 0) : e.target.value;
+        salvar(); atualizar();
+      });
+    });
+    [["horas-ac", "ac"], ["horas-ext", "ext"]].forEach(function (par) {
+      $(par[0]).addEventListener("input", function (e) {
+        estado.horas[par[1]] = Math.max(0, Number(e.target.value) || 0);
+        salvar(); atualizar();
+      });
+    });
+    $("incluir-cursando").addEventListener("change", function (e) {
+      estado.incluirCursando = e.target.checked;
+      salvar(); atualizar();
+    });
+
+    // Tabela
+    var corpo = document.querySelector("#tabela tbody");
+    corpo.addEventListener("change", function (e) {
+      var alvo = e.target;
+      var campo = alvo.getAttribute("data-campo");
+      if (!campo) return;
+      var id = alvo.closest("tr").getAttribute("data-id");
+      var d = estado.disciplinas.filter(function (x) { return x.id === id; })[0];
+      if (!d) return;
+      if (campo === "ch") d.ch = alvo.value === "" ? null : Math.max(0, Number(alvo.value) || 0);
+      else if (campo === "nota") { d.nota = lerNota(alvo.value); alvo.value = notaTexto(d.nota); }
+      else if (campo === "codigo" || campo === "equivale") { d[campo] = Calculo.normCodigo(alvo.value); alvo.value = d[campo]; }
+      else d[campo] = alvo.value;
+      salvar(); atualizar();
+    });
+    corpo.addEventListener("click", function (e) {
+      var botao = e.target.closest("[data-acao='remover']");
+      if (!botao) return;
+      var id = botao.closest("tr").getAttribute("data-id");
+      estado.disciplinas = estado.disciplinas.filter(function (x) { return x.id !== id; });
+      salvar(); renderTabela(); atualizar();
+    });
+    $("filtro").addEventListener("input", aplicarFiltro);
+
+    $("novo-status").innerHTML = opcoesStatus("aprovado");
+    $("botao-adicionar").addEventListener("click", function () {
+      var codigo = Calculo.normCodigo($("novo-codigo").value);
+      if (!codigo) { $("novo-codigo").focus(); return; }
+      var conhecido = nomesConhecidos()[codigo];
+      estado.disciplinas.push({
+        id: novoId(),
+        periodo: $("novo-periodo").value.trim(),
+        codigo: codigo,
+        nome: $("novo-nome").value.trim() || (conhecido ? conhecido.nome : ""),
+        ch: Number($("novo-ch").value) || (conhecido ? conhecido.ch : CH_PADRAO),
+        nota: lerNota($("novo-nota").value),
+        situacao: "manual",
+        status: $("novo-status").value,
+        bloco: "auto",
+        equivale: ""
+      });
+      $("novo-codigo").value = ""; $("novo-nome").value = ""; $("novo-nota").value = "";
+      salvar(); renderTabela(); atualizar();
+      $("novo-codigo").focus();
+    });
+    $("novo-codigo").addEventListener("keydown", function (e) { if (e.key === "Enter") $("botao-adicionar").click(); });
+
+    // Matriz
+    $("config-blocos").addEventListener("change", mudarConfig);
+    $("botao-restaurar").addEventListener("click", function () {
+      if (!confirm("Voltar à matriz padrão (Quadro Curricular de 2010)? Suas alterações na matriz serão perdidas.")) return;
+      estado.config = clone(window.CURRICULO_PADRAO);
+      estado.configPersonalizada = false;
+      salvar(); renderTudo();
+    });
+
+    // Ações finais
+    $("botao-imprimir").addEventListener("click", function () { window.print(); });
+    $("botao-exportar").addEventListener("click", function () {
+      var blob = new Blob([JSON.stringify(estado, null, 2)], { type: "application/json" });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = "integralizacao-bict.json";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    });
+    $("importar").addEventListener("change", function (e) {
+      var f = e.target.files[0];
+      e.target.value = "";
+      if (!f) return;
+      f.text().then(function (texto) {
+        var dados = JSON.parse(texto);
+        if (!dados || !Array.isArray(dados.disciplinas)) throw new Error("arquivo sem a lista de componentes");
+        var base = novoEstado();
+        Object.keys(base).forEach(function (k) { if (dados[k] === undefined) dados[k] = base[k]; });
+        dados.disciplinas.forEach(function (d) { if (!d.id) d.id = novoId(); if (!d.bloco) d.bloco = "auto"; });
+        estado = dados;
+        salvar(); renderTudo();
+        mensagem("Dados importados de " + f.name + ".", "ok");
+      }).catch(function (err) {
+        mensagem("Não consegui importar: " + err.message, "erro");
+      });
+    });
+    $("botao-limpar").addEventListener("click", function () {
+      if (!confirm("Apagar o histórico, as horas informadas e os ajustes salvos neste navegador?")) return;
+      try { localStorage.removeItem(CHAVE); } catch (err) { /* ignora */ }
+      estado = novoEstado();
+      $("texto-colado").value = "";
+      mensagem("Tudo apagado.", "ok");
+      renderTudo();
+    });
+  }
+
+  ligarEventos();
+  renderTudo();
+  if (estado.disciplinas.length) {
+    mensagem("Dados recuperados deste navegador" + (estado.leitura && estado.leitura.origem ? " (" + estado.leitura.origem + ")" : "") + ".", "ok");
+  }
+  // Pré-carrega o leitor de PDF em segundo plano para a leitura ser mais rápida.
+  if ("requestIdleCallback" in window) requestIdleCallback(function () { Parser.carregarPdfJs().catch(function () {}); });
+})();
