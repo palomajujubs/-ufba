@@ -7,6 +7,10 @@
  *  - "Equivale a" faz o componente ser tratado como outro código (equivalências do colegiado).
  *  - "Contar em" força o bloco; em "Automático" o componente vai para o primeiro bloco que o
  *    aceita e ainda tem carga horária a cumprir: Obrigatórios → Culturas → Optativas C&T → Livre.
+ *  - A natureza marcada pelo SIGAA vale: LV (livre) só conta em Livre/demais optativas; EC conta como
+ *    Atividade Complementar; OB/EB contam como obrigatório.
+ *  - Componentes com código novo do SIGAA (ex.: GHAC0007) são reconhecidos pelo prefixo sem o "G"
+ *    (GMUS0054 -> MUS) e pelo nome, comparado às listas do Quadro Curricular.
  *  - O que exceder a carga horária de um bloco é aproveitado como Livre Escolha;
  *    o que exceder a Livre Escolha fica como "excedente" (não conta para a integralização).
  */
@@ -24,10 +28,27 @@ window.Calculo = (function () {
     return String(s || "").split(/[\s,;]+/).map(normCodigo).filter(Boolean);
   }
 
-  function aceita(bloco, codigo, extra) {
+  /* Nome comparável: sem acentos/pontuação, minúsculo, sem "s" final das palavras
+     (Estudo/Estudos) e, se pedido, sem o numeral romano final (Ação Artística II -> ação artística). */
+  function normNome(s, semNumeral) {
+    var t = String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+      .replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+    if (semNumeral) t = t.replace(/\s+(i{1,3}|iv|v|vi{0,3}|\d)$/, "");
+    return t.split(" ").map(function (p) { return p.length > 3 ? p.replace(/s$/, "") : p; }).join(" ");
+  }
+
+  /* Códigos novos do SIGAA: "G" + unidade + 4 dígitos (GHAC0007, GMUS0054). */
+  function semPrefixoNovo(codigo) {
+    return /^G[A-Z]{3}\d{3,4}$/.test(codigo) ? codigo.slice(1) : codigo;
+  }
+
+  function aceita(bloco, codigo, extra, nome) {
     if (bloco.tipo === "livre") return true;
     if (bloco.tipo === "lista") {
-      return (bloco.componentes || []).some(function (c) { return normCodigo(c.codigo) === codigo; });
+      var alvoNome = nome ? normNome(nome, false) : "";
+      return (bloco.componentes || []).some(function (c) {
+        return normCodigo(c.codigo) === codigo || (alvoNome && normNome(c.nome, false) === alvoNome);
+      });
     }
     if (bloco.tipo === "regra") {
       if ((bloco.excluir || []).map(normCodigo).indexOf(codigo) >= 0) return false;
@@ -35,7 +56,12 @@ window.Calculo = (function () {
       var prefixos = (bloco.prefixos || []).map(normCodigo);
       if (extra) { codigos = codigos.concat(extra.codigos); prefixos = prefixos.concat(extra.prefixos); }
       if (codigos.indexOf(codigo) >= 0) return true;
-      return prefixos.some(function (p) { return p && codigo.indexOf(p) === 0; });
+      var base = semPrefixoNovo(codigo);
+      if (prefixos.some(function (p) { return p && (codigo.indexOf(p) === 0 || base.indexOf(p) === 0); })) return true;
+      if (nome && bloco.nomes && bloco.nomes.length) {
+        var n = normNome(nome, true);
+        return bloco.nomes.some(function (x) { return normNome(x, true) === n; });
+      }
     }
     return false;
   }
@@ -94,11 +120,16 @@ window.Calculo = (function () {
       if (codigo) vistos[codigo] = true;
 
       var destino = null;
+      var natureza = d.natureza || "";
       if (forcado) {
         destino = d.bloco;
+      } else if (natureza === "EC" && porId.ac) {
+        destino = "ac";
       } else {
         var aceitam = alocaveis.filter(function (b) {
-          return aceita(b, codigo, b.id === idCT ? extraAC : null);
+          if (natureza === "LV") return b.tipo === "livre";
+          if ((natureza === "OB" || natureza === "EB") && b.tipo === "lista") return true;
+          return aceita(b, codigo, b.id === idCT ? extraAC : null, d.nome);
         });
         for (var k = 0; k < aceitam.length; k++) {
           var r = res.blocos[aceitam[k].id];
@@ -153,8 +184,12 @@ window.Calculo = (function () {
       (b.componentes || []).forEach(function (c) {
         var cod = normCodigo(c.codigo);
         var cumpridaPor = null, emCurso = null;
+        var nomeObrig = normNome(c.nome, false);
         disciplinas.forEach(function (d) {
-          if (normCodigo(d.equivale || d.codigo) !== cod || d.bloco === "ignorar") return;
+          if (d.bloco === "ignorar") return;
+          var mesmoCodigo = normCodigo(d.equivale || d.codigo) === cod;
+          var mesmoNome = !d.equivale && d.nome && normNome(d.nome, false) === nomeObrig;
+          if (!mesmoCodigo && !mesmoNome) return;
           if (CONTAM[d.status] && !cumpridaPor) cumpridaPor = d;
           if (d.status === "matriculado" && !emCurso) emCurso = d;
         });
@@ -201,5 +236,5 @@ window.Calculo = (function () {
     };
   }
 
-  return { calcular: calcular, coeficiente: coeficiente, progressoAC: progressoAC, normCodigo: normCodigo, listaDeTexto: listaDeTexto, aceita: aceita };
+  return { calcular: calcular, coeficiente: coeficiente, progressoAC: progressoAC, normCodigo: normCodigo, listaDeTexto: listaDeTexto, aceita: aceita, normNome: normNome };
 })();

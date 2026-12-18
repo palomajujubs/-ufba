@@ -38,7 +38,7 @@
         </div>
         <div id="area-colar" hidden>
           <label for="texto-colado" class="rotulo">Cole aqui o texto do histórico (Ctrl+A, Ctrl+C no PDF ou na página do SIGAA)</label>
-          <textarea id="texto-colado" rows="7" spellcheck="false" placeholder="2023.1   HACA01 - ESTUDOS SOBRE A CONTEMPORANEIDADE I   68   01   100,0   8,5   APR"></textarea>
+          <textarea id="texto-colado" rows="7" spellcheck="false" placeholder="2023.1   HACA01 - ESTUDOS SOBRE A CONTEMPORANEIDADE I   60   01   100,0   8,5   APR"></textarea>
           <div class="acoes-linha">
             <button type="button" class="botao" id="botao-ler-texto">Ler texto</button>
           </div>
@@ -63,7 +63,7 @@
             </div>
             <div>
               <label class="rotulo" for="ac-ch">Carga horária da AC (h)</label>
-              <input type="number" id="ac-ch" min="0" step="17" inputmode="numeric">
+              <input type="number" id="ac-ch" min="0" step="1" inputmode="numeric">
             </div>
           </div>
           <label class="rotulo" for="ac-codigos">Códigos de componentes da AC</label>
@@ -91,6 +91,7 @@
       <div class="colunas">
         <div class="cartao" id="painel-blocos"></div>
         <div class="coluna-lateral">
+          <div class="cartao" id="painel-sigaa" hidden></div>
           <div class="cartao" id="painel-obrigatorias"></div>
           <div class="cartao" id="painel-ac" hidden></div>
           <div class="cartao" id="painel-alertas" hidden></div>
@@ -130,7 +131,7 @@
               <td><input type="text" id="novo-periodo" placeholder="2025.1" aria-label="Período do novo componente"></td>
               <td><input type="text" id="novo-codigo" placeholder="MATA02" aria-label="Código do novo componente"></td>
               <td><input type="text" id="novo-nome" placeholder="Nome (opcional)" aria-label="Nome do novo componente"></td>
-              <td><input type="number" id="novo-ch" value="68" min="0" aria-label="Carga horária do novo componente"></td>
+              <td><input type="number" id="novo-ch" value="60" min="0" aria-label="Carga horária do novo componente"></td>
               <td><input type="text" id="novo-nota" placeholder="—" aria-label="Nota do novo componente"></td>
               <td><select id="novo-status" aria-label="Situação do novo componente"></select></td>
               <td colspan="3"><button type="button" class="botao" id="botao-adicionar">Adicionar componente</button></td>
@@ -142,11 +143,21 @@
 
     <section class="cartao" id="painel-config" aria-label="Matriz curricular">
       <details>
-        <summary><h2>Ajustar matriz curricular</h2><span class="dica">Padrão: Quadro Curricular do PPC de 2010 (2.400h). Mude se o currículo do seu ingresso for outro.</span></summary>
+        <summary><h2>Ajustar matriz curricular</h2><span class="dica">Padrão: currículo atual do SIGAA (G20251), com componentes de 60h e 2.400h. Dá para usar o Quadro Curricular de 2010 ou mudar os blocos.</span></summary>
         <p class="dica">Confira o seu currículo no SIGAA: <em>Ensino → Consultas Gerais → Consultar Estrutura Curricular</em>, filtrando pelo BI em Ciência e Tecnologia (diurno ou noturno) e pelo seu ano de ingresso.</p>
+        <div class="config-global">
+          <label><span class="rotulo">Matriz</span>
+            <select id="cfg-matriz">
+              <option value="atual">Currículo atual do SIGAA (G20251) — 60h por componente</option>
+              <option value="ppc2010">Quadro Curricular de 2010 — 68h por componente</option>
+              <option value="" disabled>Personalizada (alterada por você)</option>
+            </select>
+          </label>
+          <p class="dica">Currículo atual: 420h obrigatórias + 1.620h de optativos (mínimo de 720h na Grande Área) + 360h complementares = 2.400h, como no quadro “Exigido” do histórico do SIGAA.</p>
+        </div>
         <div id="config-blocos"></div>
         <div class="acoes-linha">
-          <button type="button" class="botao-secundario" id="botao-restaurar">Restaurar matriz padrão</button>
+          <button type="button" class="botao-secundario" id="botao-restaurar">Desfazer alterações na matriz</button>
         </div>
       </details>
     </section>
@@ -162,7 +173,7 @@
 
   <footer class="rodape">
     <p><strong>Ferramenta não oficial</strong>, sem vínculo com a UFBA ou o IHAC. O resultado é uma estimativa: a integralização válida é a do SIGAA e do Colegiado do curso.</p>
-    <p>Matriz padrão: Quadro Curricular do Bacharelado Interdisciplinar em Ciência e Tecnologia (Colegiado do BI C&amp;T/IHAC), conforme o Projeto Pedagógico aprovado em maio/2010. Componentes de código HAC fora das listas oficiais devem ser consultados no Colegiado.</p>
+    <p>Matriz padrão: estrutura do Quadro Curricular do Bacharelado Interdisciplinar em Ciência e Tecnologia (Colegiado do BI C&amp;T/IHAC), conforme o Projeto Pedagógico aprovado em maio/2010, ajustada aos totais do currículo atual do SIGAA (G20251): 420h obrigatórias, 1.620h de optativos (mínimo de 720h na Grande Área) e 360h complementares. Componentes de código HAC fora das listas oficiais devem ser consultados no Colegiado.</p>
     <p>Privacidade: o PDF é lido no seu navegador e os dados ficam salvos só neste dispositivo (armazenamento local). Use “Apagar tudo” para removê-los.</p>
   </footer>
 

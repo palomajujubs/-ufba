@@ -10,24 +10,28 @@ O site é estático (HTML, CSS e JavaScript puro, sem build) e roda inteiro no n
 - Lê o PDF do histórico do SIGAA (e o formato antigo do SIAC), ou o texto colado.
 - Distribui cada componente aprovado/dispensado entre os blocos da matriz:
 
-  | Bloco | Carga horária | Regra |
-  |---|---|---|
-  | Componentes obrigatórios | 476 h | HACA01, HACA02, HACA09, HACA34, HACA38, LETE43, LETE45 |
-  | Cultura Humanística | 136 h | prefixos ADM, COM, DIR, ECO, EDC, FCC, FCH, ICI, IPS + lista HAC |
-  | Cultura Artística | 136 h | prefixos DAN, EBA, LET, MUS, TEA (menos LETE43/LETE45) + lista HAC |
-  | Optativas de C&T (Grande Área) | 816 h | prefixos ARQ, BIO, ENF, ENG, FAR, FIS, FOF, GEO, ICS, ISC, MAT, MED, MEV, NUT, QUI + lista HAC |
-  | Livre escolha | 476 h | qualquer código; recebe também o que exceder os outros blocos |
-  | Atividades complementares | 360 h | horas informadas por você |
-  | **Total** | **2.400 h** | |
+  | Bloco | Currículo atual (G20251, 60h) | Quadro de 2010 (68h) | Regra |
+  |---|---|---|---|
+  | Componentes obrigatórios | 420 h | 476 h | HACA01, HACA02, HACA09, HACA34, HACA38, LETE43, LETE45 |
+  | Cultura Humanística | 120 h | 136 h | prefixos ADM, COM, DIR, ECO, EDC, FCC, FCH, ICI, IPS + lista HAC |
+  | Cultura Artística | 120 h | 136 h | prefixos DAN, EBA, LET, MUS, TEA (menos LETE43/LETE45) + lista HAC |
+  | Optativas da Grande Área (C&T) | 720 h | 816 h | prefixos ARQ, BIO, ENF, ENG, FAR, FIS, FOF, GEO, ICS, ISC, MAT, MED, MEV, NUT, QUI + lista HAC |
+  | Demais optativas e livres | 660 h | 476 h | qualquer código; recebe também o que exceder os outros blocos |
+  | Atividades complementares | 360 h | 360 h | horas informadas por você |
+  | **Total** | **2.400 h** | **2.400 h** | |
 
-- Mostra o total integralizado, a projeção com as disciplinas em curso, o CR estimado e quantos componentes ainda faltam.
-- Acompanha o percurso por **Área de Concentração** (os componentes da AC contam como Optativas de C&T).
+- Usa a marcação do próprio SIGAA: componente **LV** (livre) só conta em "Demais optativas e livres", **OB/EB** contam como obrigatório e **EC** como atividade complementar.
+- Reconhece os códigos novos do SIGAA (`GHAC0007`, `GMUS0054`...) pela unidade e pelo nome (ex.: `GHAC0007` = Ação e Mediação Cultural através das Artes).
+- Compara o resultado com o quadro "Carga Horária Integralizados/Pendentes" do histórico e com os grupos de optativas pendentes (ex.: "Optativa da Grande Área, CH mínima 720 h").
+- Mostra o total integralizado, a projeção com as disciplinas em curso, o CR e quantos componentes ainda faltam.
+- Acompanha o percurso por **Área de Concentração** (os componentes da AC contam como Optativas da Grande Área).
 - Avisa sobre componentes HAC fora das listas oficiais (que devem ser consultados no Colegiado).
 - Deixa corrigir tudo: situação, carga horária, bloco onde conta ("Contar em"), equivalências ("Equivale a").
 - Salva os dados só no navegador (localStorage), com exportação/importação em JSON e impressão em PDF.
 
-A matriz padrão vem do **Quadro Curricular do BI C&T** (Colegiado do BI C&T/IHAC), conforme o Projeto Pedagógico aprovado em maio de 2010.
-Se o currículo do seu ano de ingresso for diferente, ajuste em **"Ajustar matriz curricular"** no próprio site.
+A matriz padrão segue o quadro "Exigido" do histórico do SIGAA (currículo G20251): **420 h obrigatórias + 1.620 h de optativos + 360 h complementares = 2.400 h**, com mínimo de **720 h** no grupo "Optativa da Grande Área".
+O histórico não mostra como os 1.620 h de optativos se dividem entre as Culturas; o site usa 2 componentes de Cultura Humanística e 2 de Cultura Artística, como no **Quadro Curricular do BI C&T** (Projeto Pedagógico de maio de 2010, componentes de 68h), que também pode ser escolhido em **"Ajustar matriz curricular"**.
+Se o seu currículo for outro, ajuste os blocos no próprio site. Quando o histórico traz o quadro "Exigido", o site avisa se o total for diferente do total da matriz.
 Confira o seu no SIGAA: *Ensino → Consultas Gerais → Consultar Estrutura Curricular*.
 
 ## Publicar no GitHub Pages

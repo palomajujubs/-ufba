@@ -2,7 +2,6 @@
   "use strict";
 
   var CHAVE = "integralizacao-bict-v1";
-  var CH_PADRAO = 68;
   var POR_SEMESTRE = 5;
   var STATUS = [
     { id: "aprovado", nome: "Aprovado" },
@@ -13,8 +12,11 @@
     { id: "desconhecido", nome: "A revisar" }
   ];
   var CONTA = { aprovado: true, dispensado: true };
+  var NATUREZA_NOME = { OB: "Obrigatório", OP: "Optativo", LV: "Livre", EP: "Equivalente a optativo", EB: "Equivalente a obrigatório", EC: "Equivalente a complementar" };
 
   function $(id) { return document.getElementById(id); }
+  /* Carga horária de um componente "padrão" na matriz (60h hoje na UFBA; 68h no quadro de 2010). */
+  function chComp() { return Number(estado && estado.config && estado.config.chComponente) || 60; }
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
   function esc(s) {
     return String(s === null || s === undefined ? "" : s)
@@ -45,6 +47,7 @@
     return {
       disciplinas: [],
       config: clone(window.CURRICULO_PADRAO),
+      matrizId: "atual",
       configPersonalizada: false,
       percurso: { tipo: "grande", area: "", prefixos: "", codigos: "", obrigatorias: "", ch: 544 },
       horas: { ac: 0, ext: 0 },
@@ -60,7 +63,8 @@
       var e = JSON.parse(bruto);
       var base = novoEstado();
       Object.keys(base).forEach(function (k) { if (e[k] === undefined) e[k] = base[k]; });
-      if (!e.configPersonalizada || !e.config || !Array.isArray(e.config.blocos)) e.config = base.config;
+      if (!window.MATRIZES[e.matrizId]) e.matrizId = "atual";
+      if (!e.configPersonalizada || !e.config || !Array.isArray(e.config.blocos)) e.config = clone(window.MATRIZES[e.matrizId]);
       return e;
     } catch (err) {
       return null;
@@ -127,6 +131,7 @@
         nota: d.nota,
         situacao: d.situacao,
         status: d.status,
+        natureza: d.natureza || "",
         bloco: "auto",
         equivale: ""
       };
@@ -135,7 +140,10 @@
       origem: origem,
       pendentes: r.pendentes || [],
       naoReconhecidas: r.naoReconhecidas || [],
-      resumo: r.resumo || []
+      resumo: r.resumo || [],
+      quadro: r.quadro || null,
+      grupos: r.grupos || [],
+      cr: typeof r.cr === "number" ? r.cr : null
     };
     salvar();
     renderTudo();
@@ -180,7 +188,8 @@
   function renderTotal(res, proj) {
     var temCursando = estado.incluirCursando && proj.total > res.total;
     var componentesAprovados = estado.disciplinas.filter(function (d) { return CONTA[d.status]; }).length;
-    var cr = Calculo.coeficiente(estado.disciplinas);
+    var crHistorico = estado.leitura && typeof estado.leitura.cr === "number" ? estado.leitura.cr : null;
+    var cr = crHistorico !== null ? crHistorico : Calculo.coeficiente(estado.disciplinas);
 
     var base = temCursando ? proj : res;
     var faltaDisciplinas = 0, faltaManual = 0;
@@ -189,7 +198,7 @@
       var falta = Math.max(0, r.exigido - r.contado);
       if (b.tipo === "manual") faltaManual += falta; else faltaDisciplinas += falta;
     });
-    var nComp = Math.ceil(faltaDisciplinas / CH_PADRAO);
+    var nComp = Math.ceil(faltaDisciplinas / chComp());
     var nSem = Math.ceil(nComp / POR_SEMESTRE);
     var estimativa;
     if (faltaDisciplinas <= 0 && faltaManual <= 0) {
@@ -199,7 +208,7 @@
     } else {
       var partes = [];
       if (faltaDisciplinas > 0) {
-        partes.push("cerca de <strong>" + nComp + " componente" + (nComp > 1 ? "s" : "") + " de 68\u00A0h</strong> (≈ " + nSem + " semestre" + (nSem > 1 ? "s" : "") + " com " + POR_SEMESTRE + " componentes)");
+        partes.push("cerca de <strong>" + nComp + " componente" + (nComp > 1 ? "s" : "") + " de " + chComp() + "\u00A0h</strong> (≈ " + nSem + " semestre" + (nSem > 1 ? "s" : "") + " com " + POR_SEMESTRE + " componentes)");
       }
       if (faltaManual > 0) partes.push("<strong>" + h(faltaManual) + "</strong> de atividades complementares/extensão");
       estimativa = (temCursando ? "Depois dos componentes em curso, ainda faltarão " : "Faltam ") + partes.join(" e ") + ".";
@@ -224,7 +233,7 @@
         '<dl class="estatisticas">' +
           "<div><dt>Faltam</dt><dd>" + h(res.pendente) + "</dd></div>" +
           (temCursando ? "<div><dt>Com os em curso</dt><dd>" + h(proj.total) + " <small>(" + pctTexto(proj.total, proj.exigido) + ")</small></dd></div>" : "") +
-          "<div><dt>CR estimado</dt><dd>" + (cr === null ? "—" : cr.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })) + "</dd></div>" +
+          "<div><dt>" + (crHistorico !== null ? "CR (histórico)" : "CR estimado") + "</dt><dd>" + (cr === null ? "—" : cr.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })) + "</dd></div>" +
           "<div><dt>Componentes aprovados</dt><dd>" + componentesAprovados + "</dd></div>" +
         "</dl>" +
       "</div>";
@@ -242,9 +251,9 @@
       if (falta <= 0) {
         rodape = '<span class="selo ok">' + ICONE_OK + "Concluído</span>";
       } else {
-        var nComp = Math.ceil(falta / CH_PADRAO);
+        var nComp = Math.ceil(falta / chComp());
         rodape = '<span class="falta">Faltam ' + h(falta) +
-          (b.tipo === "manual" ? "" : " · ~" + nComp + " componente" + (nComp > 1 ? "s" : "") + " de 68\u00A0h") + "</span>" +
+          (b.tipo === "manual" ? "" : " · ~" + nComp + " componente" + (nComp > 1 ? "s" : "") + " de " + chComp() + "\u00A0h") + "</span>" +
           (emCurso > 0 ? '<span class="selo curso">' + ICONE_CURSO + h(emCurso) + " em curso</span>" : "");
       }
       var extra = "";
@@ -316,6 +325,70 @@
     painel.innerHTML = html;
   }
 
+  /* Valor de uma célula do quadro do SIGAA (linha exigido/integralizado/pendente x coluna). */
+  function valorDoQuadro(quadro, linha, coluna) {
+    if (!quadro || !quadro[linha]) return null;
+    var colunas = quadro.colunas && quadro.colunas.length === quadro[linha].length ? quadro.colunas : ["obrig", "opt", "comp", "total"];
+    var i = colunas.indexOf(coluna);
+    return i >= 0 && i < quadro[linha].length ? quadro[linha][i] : null;
+  }
+
+  /* Conferência com o quadro de carga horária do próprio histórico (SIGAA). */
+  function renderSigaa(res) {
+    var painel = $("painel-sigaa");
+    var leitura = estado.leitura || {};
+    var q = leitura.quadro;
+    if (!q || !q.integralizado) { painel.hidden = true; return; }
+    var blocos = estado.config.blocos;
+    function soma(filtro) {
+      return blocos.filter(filtro).reduce(function (t, b) { return t + res.blocos[b.id].contado; }, 0);
+    }
+    var site = {
+      obrig: soma(function (b) { return b.tipo === "lista"; }),
+      opt: soma(function (b) { return b.tipo === "regra" || b.tipo === "livre"; }),
+      comp: soma(function (b) { return b.id === "ac"; }),
+      ext: soma(function (b) { return b.id === "ext"; }),
+      total: res.total
+    };
+    var rotulos = { obrig: "Obrigatórias", opt: "Optativos", comp: "Complementares", ext: "Extensão", livre: "Livres", total: "Total" };
+    var colunas = q.colunas && q.colunas.length === q.integralizado.length ? q.colunas : ["obrig", "opt", "comp", "total"];
+    var linhas = colunas.map(function (c) {
+      var sigaa = valorDoQuadro(q, "integralizado", c);
+      var exigido = valorDoQuadro(q, "exigido", c);
+      var nosso = site[c];
+      var bate = nosso === undefined ? null : nosso === sigaa;
+      return "<tr><th scope=\"row\">" + (rotulos[c] || c) + "</th>" +
+        '<td class="num">' + (exigido === null ? "—" : h(exigido)) + "</td>" +
+        '<td class="num">' + h(sigaa) + "</td>" +
+        '<td class="num">' + (nosso === undefined ? "—" : h(nosso)) + "</td>" +
+        '<td class="marca">' + (bate === null ? "" : bate ? '<span class="selo ok" title="Igual ao SIGAA">' + ICONE_OK + "igual</span>" : '<span class="selo difere" title="Diferente do SIGAA">difere</span>') + "</td></tr>";
+    }).join("");
+    var grupos = (leitura.grupos || []).map(function (g) {
+      var feito = Math.max(0, g.minimo - g.pendente);
+      return "<li><strong>" + esc(g.nome) + "</strong>: " + h(feito) + " de " + h(g.minimo) + " (faltam " + h(g.pendente) + ")</li>";
+    }).join("");
+    painel.hidden = false;
+    painel.innerHTML = "<h2>Conferência com o SIGAA</h2>" +
+      '<div class="tabela-rolagem"><table class="tabela-sigaa"><thead><tr><th scope="col"></th><th scope="col" class="num">Exigido</th><th scope="col" class="num">SIGAA</th><th scope="col" class="num">Este site</th><th scope="col"><span class="visualmente-oculto">Confere</span></th></tr></thead><tbody>' +
+      linhas + "</tbody></table></div>" +
+      (grupos ? '<p class="rotulo">Grupos de optativas pendentes no SIGAA</p><ul class="grupos">' + grupos + "</ul>" : "") +
+      '<p class="dica">“SIGAA” é o integralizado do quadro de carga horária do seu histórico; “Este site” é o cálculo daqui (sem as disciplinas em curso).</p>';
+  }
+
+  /* Maior número da linha "Exigido" do quadro de carga horária do histórico (o total). */
+  function totalExigidoNoHistorico(resumo) {
+    var maior = 0;
+    (resumo || []).forEach(function (linha) {
+      var norm = linha.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().trim();
+      if (!/^(CH\s+|CARGA HORARIA\s+)?EXIGID/.test(norm)) return;
+      (norm.match(/\d[\d.]*/g) || []).forEach(function (n) {
+        var v = parseInt(n.replace(/\./g, ""), 10);
+        if (v > maior && v < 10000) maior = v;
+      });
+    });
+    return maior >= 1000 ? maior : 0;
+  }
+
   function renderAlertas(res, proj) {
     var itens = [];
     var leitura = estado.leitura || {};
@@ -329,19 +402,32 @@
     var hacLivre = estado.disciplinas.filter(function (d) {
       var dest = proj.destinos[d.id];
       var cod = Calculo.normCodigo(d.equivale || d.codigo);
-      if (dest !== "livre" || d.bloco !== "auto" || cod.indexOf("HAC") !== 0) return false;
+      if (dest !== "livre" || d.bloco !== "auto" || d.natureza === "LV" || !/^G?HAC/.test(cod)) return false;
       return !estado.config.blocos.some(function (b) {
-        return b.tipo !== "livre" && b.tipo !== "manual" && Calculo.aceita(b, cod, null);
+        return b.tipo !== "livre" && b.tipo !== "manual" && Calculo.aceita(b, cod, null, d.nome);
       });
     });
-    if (hacLivre.length) {
-      itens.push("<strong>" + hacLivre.map(function (d) { return esc(d.codigo); }).join(", ") + "</strong> " + (hacLivre.length > 1 ? "foram contados" : "foi contado") +
-        " como Livre escolha: componentes HAC fora das listas oficiais devem ser consultados no Colegiado. Se ele classificar de outro jeito, mude em <em>Contar em</em>.");
+    var hacOptativos = hacLivre.filter(function (d) { return d.natureza === "OP" || d.natureza === "EP"; });
+    var hacSemMarca = hacLivre.filter(function (d) { return hacOptativos.indexOf(d) < 0; });
+    function codigosDe(lista) { return lista.map(function (d) { return esc(d.codigo); }).join(", "); }
+    if (hacOptativos.length) {
+      itens.push("<strong>" + codigosDe(hacOptativos) + "</strong>: o SIGAA marca como optativo (OP), mas não sei de qual grupo. Contei em “Demais optativas”. Se " +
+        (hacOptativos.length > 1 ? "algum for" : "for") + " da Grande Área ou de uma Cultura, mude em <em>Contar em</em>.");
+    }
+    if (hacSemMarca.length) {
+      itens.push("<strong>" + codigosDe(hacSemMarca) + "</strong> " + (hacSemMarca.length > 1 ? "foram contados" : "foi contado") +
+        " como livre: componentes HAC fora das listas oficiais devem ser consultados no Colegiado. Se ele classificar de outro jeito, mude em <em>Contar em</em>.");
     }
 
     var repetidas = estado.disciplinas.filter(function (d) { return res.destinos[d.id] === "repetida"; });
     if (repetidas.length) {
       itens.push("Aprovado(s) mais de uma vez, contado(s) só uma: <strong>" + repetidas.map(function (d) { return esc(d.codigo); }).join(", ") + "</strong>.");
+    }
+
+    var exigidoHistorico = valorDoQuadro(leitura.quadro, "exigido", "total") || totalExigidoNoHistorico(leitura.resumo);
+    if (exigidoHistorico && exigidoHistorico !== res.exigido) {
+      itens.push("Seu histórico informa <strong>" + h(exigidoHistorico) + "</strong> exigidas no total, mas a matriz configurada soma <strong>" + h(res.exigido) +
+        "</strong>. Confira os blocos no quadro “Exigido” do histórico e ajuste em <em>Ajustar matriz curricular</em> (por exemplo, horas de extensão).");
     }
 
     if (leitura.pendentes && leitura.pendentes.length) {
@@ -398,7 +484,8 @@
   function linhaTabela(d) {
     return '<tr data-id="' + esc(d.id) + '" class="st-' + esc(d.status) + '">' +
       '<td><input type="text" data-campo="periodo" value="' + esc(d.periodo) + '" aria-label="Período" size="6"></td>' +
-      '<td><input type="text" data-campo="codigo" value="' + esc(d.codigo) + '" aria-label="Código" size="7" class="mono"></td>' +
+      '<td class="col-codigo"><input type="text" data-campo="codigo" value="' + esc(d.codigo) + '" aria-label="Código" size="7" class="mono">' +
+        (d.natureza ? '<span class="nat" title="' + esc(NATUREZA_NOME[d.natureza] || d.natureza) + ' (marcação do SIGAA)">' + esc(d.natureza) + "</span>" : "") + "</td>" +
       '<td class="col-nome" title="' + esc(d.nome) + '">' + (esc(d.nome) || '<span class="sem-nome">—</span>') + '</td>' +
       '<td class="num"><input type="number" data-campo="ch" value="' + esc(d.ch === null ? "" : d.ch) + '" min="0" aria-label="Carga horária"></td>' +
       '<td class="num"><input type="text" data-campo="nota" value="' + esc(notaTexto(d.nota)) + '" aria-label="Nota" size="4" inputmode="decimal"></td>' +
@@ -451,6 +538,7 @@
   /* ---------- matriz curricular (configuração) ---------- */
 
   function renderConfig() {
+    $("cfg-matriz").value = estado.configPersonalizada ? "" : estado.matrizId;
     var html = "";
     estado.config.blocos.forEach(function (b, i) {
       html += '<fieldset class="config-bloco" data-indice="' + i + '"><legend>' + esc(b.nome) + "</legend>" +
@@ -490,7 +578,7 @@
         var partes = linha.split("|").map(function (s) { return s.trim(); });
         var cod = Calculo.normCodigo(partes[0]);
         if (!cod) return null;
-        return { codigo: cod, nome: partes[1] || cod, ch: Number(partes[2]) || CH_PADRAO };
+        return { codigo: cod, nome: partes[1] || cod, ch: Number(partes[2]) || chComp() };
       }).filter(Boolean);
       b.ch = b.componentes.reduce(function (s, c) { return s + c.ch; }, 0);
       var campoCH = fs.querySelector('[data-cfg="ch"]');
@@ -539,10 +627,12 @@
     renderObrigatorias(res);
     renderAC();
     renderAlertas(res, proj);
+    renderSigaa(res);
     atualizarDestinos(res, proj);
   }
 
   function renderTudo() {
+    if (!$("novo-ch").dataset.mexido) $("novo-ch").value = chComp();
     renderPercurso();
     renderConfig();
     renderTabela();
@@ -657,7 +747,7 @@
         periodo: $("novo-periodo").value.trim(),
         codigo: codigo,
         nome: $("novo-nome").value.trim() || (conhecido ? conhecido.nome : ""),
-        ch: Number($("novo-ch").value) || (conhecido ? conhecido.ch : CH_PADRAO),
+        ch: Number($("novo-ch").value) || (conhecido ? conhecido.ch : chComp()),
         nota: lerNota($("novo-nota").value),
         situacao: "manual",
         status: $("novo-status").value,
@@ -668,13 +758,26 @@
       salvar(); renderTabela(); atualizar();
       $("novo-codigo").focus();
     });
+    $("novo-ch").addEventListener("input", function (e) { e.target.dataset.mexido = "1"; });
     $("novo-codigo").addEventListener("keydown", function (e) { if (e.key === "Enter") $("botao-adicionar").click(); });
 
     // Matriz
     $("config-blocos").addEventListener("change", mudarConfig);
+    $("cfg-matriz").addEventListener("change", function (e) {
+      var id = e.target.value;
+      if (!window.MATRIZES[id]) return;
+      if (estado.configPersonalizada && !confirm("Trocar a matriz? Suas alterações na matriz atual serão perdidas.")) {
+        e.target.value = "";
+        return;
+      }
+      estado.matrizId = id;
+      estado.config = clone(window.MATRIZES[id]);
+      estado.configPersonalizada = false;
+      salvar(); renderTudo();
+    });
     $("botao-restaurar").addEventListener("click", function () {
-      if (!confirm("Voltar à matriz padrão (Quadro Curricular de 2010)? Suas alterações na matriz serão perdidas.")) return;
-      estado.config = clone(window.CURRICULO_PADRAO);
+      if (!confirm("Desfazer suas alterações e voltar à matriz escolhida?")) return;
+      estado.config = clone(window.MATRIZES[estado.matrizId] || window.CURRICULO_PADRAO);
       estado.configPersonalizada = false;
       salvar(); renderTudo();
     });
