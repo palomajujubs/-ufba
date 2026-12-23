@@ -37,6 +37,19 @@ window.Calculo = (function () {
     return t.split(" ").map(function (p) { return p.length > 3 ? p.replace(/s$/, "") : p; }).join(" ");
   }
 
+  /* Chave para saber se dois nomes são o mesmo componente: ignora ligações (de, da, e, em...), trata
+     1/2/3 como I/II/III e considera "X I" igual a "X" (o nome muda entre o quadro de 2010 e o SIGAA). */
+  var LIGACOES = { a: 1, o: 1, e: 1, as: 1, os: 1, de: 1, da: 1, do: 1, das: 1, dos: 1, em: 1, na: 1, no: 1, nas: 1, nos: 1, ao: 1, aos: 1 };
+  var ROMANOS = { "1": "i", "2": "ii", "3": "iii", "4": "iv", "5": "v" };
+  function chaveNome(s) {
+    var p = normNome(s, false).split(" ").filter(Boolean);
+    var ultimo = p.pop() || "";
+    ultimo = ROMANOS[ultimo] || ultimo;
+    p = p.filter(function (x) { return !LIGACOES[x]; });
+    if (ultimo && !(ultimo === "i" && p.length)) p.push(ultimo);
+    return p.join(" ");
+  }
+
   /* Códigos novos do SIGAA: "G" + unidade + 4 dígitos (GHAC0007, GMUS0054). */
   function semPrefixoNovo(codigo) {
     return /^G[A-Z]{3}\d{3,4}$/.test(codigo) ? codigo.slice(1) : codigo;
@@ -45,9 +58,9 @@ window.Calculo = (function () {
   function aceita(bloco, codigo, extra, nome) {
     if (bloco.tipo === "livre") return true;
     if (bloco.tipo === "lista") {
-      var alvoNome = nome ? normNome(nome, false) : "";
+      var alvoNome = nome ? chaveNome(nome) : "";
       return (bloco.componentes || []).some(function (c) {
-        return normCodigo(c.codigo) === codigo || (alvoNome && normNome(c.nome, false) === alvoNome);
+        return normCodigo(c.codigo) === codigo || (alvoNome && chaveNome(c.nome) === alvoNome);
       });
     }
     if (bloco.tipo === "regra") {
@@ -184,11 +197,11 @@ window.Calculo = (function () {
       (b.componentes || []).forEach(function (c) {
         var cod = normCodigo(c.codigo);
         var cumpridaPor = null, emCurso = null;
-        var nomeObrig = normNome(c.nome, false);
+        var nomeObrig = chaveNome(c.nome);
         disciplinas.forEach(function (d) {
           if (d.bloco === "ignorar") return;
           var mesmoCodigo = normCodigo(d.equivale || d.codigo) === cod;
-          var mesmoNome = !d.equivale && d.nome && normNome(d.nome, false) === nomeObrig;
+          var mesmoNome = !d.equivale && d.nome && chaveNome(d.nome) === nomeObrig;
           if (!mesmoCodigo && !mesmoNome) return;
           if (CONTAM[d.status] && !cumpridaPor) cumpridaPor = d;
           if (d.status === "matriculado" && !emCurso) emCurso = d;
@@ -256,8 +269,11 @@ window.Calculo = (function () {
    * Ordem: obrigatórios pendentes -> Grande Área -> Culturas -> demais optativas/livres. Em cada bloco de
    * optativas vêm primeiro as obrigatórias da AC, depois componentes em que a pessoa já se matriculou e não
    * concluiu, e depois as listas da matriz. Quando a lista acaba, fica uma vaga "à sua escolha".
+   * Nunca sugere o que já foi cumprido ou está em curso, comparando o código, a equivalência e o nome.
    *
-   * pref = { nomes: {codigo: nome}, porSemestre: n, recusadas: [codigos], acObrigatorias: texto, hoje: Date }
+   * pref = { nomes: {codigo: nome}, porSemestre: n, recusadas: [codigos], acObrigatorias: texto, hoje: Date,
+   *          emDuvida: [codigos do histórico que não foi possível interpretar],
+   *          pendentesSigaa: [codigos que o histórico lista como obrigatórios pendentes] }
    * Devolve { semestres: [{ periodo, ch, itens: [{codigo, nome, ch, bloco, motivo, tentativa}] }], total, manual }
    */
   function sugerir(disciplinas, config, opcoes, pref) {
@@ -267,14 +283,17 @@ window.Calculo = (function () {
     var porSemestre = Math.max(1, Number(pref.porSemestre) || 5);
     var nomes = pref.nomes || {};
     var usados = {}, nomesUsados = {}, tentativas = {};
-    listaDeTexto(pref.recusadas || []).forEach(function (c) { usados[c] = true; });
+    listaDeTexto(pref.recusadas || []).concat(listaDeTexto(pref.emDuvida || [])).forEach(function (c) { usados[c] = true; });
+    function marcarNome(nome) { if (nome) nomesUsados[chaveNome(nome)] = true; }
+    function nomeUsado(nome) { return !!nome && !!nomesUsados[chaveNome(nome)]; }
 
     disciplinas.forEach(function (d) {
       var cod = normCodigo(d.equivale || d.codigo);
-      if (CONTAM[d.status] || d.status === "matriculado") {
-        usados[cod] = usados[normCodigo(d.codigo)] = true;
-        if (d.nome) nomesUsados[normNome(d.nome, false)] = true;
-        if (nomes[cod]) nomesUsados[normNome(nomes[cod], false)] = true;
+      var original = normCodigo(d.codigo);
+      if (CONTAM[d.status] || d.status === "matriculado" || d.status === "desconhecido") {
+        // "A revisar" também fica de fora: a pessoa pode já ter passado.
+        usados[cod] = usados[original] = true;
+        [d.nome, nomes[cod], nomes[original]].forEach(marcarNome);
       } else if (d.status === "reprovado" || d.status === "trancado") {
         if (!tentativas[cod] || chavePeriodo(d.periodo) >= chavePeriodo(tentativas[cod].periodo)) tentativas[cod] = d;
       }
@@ -283,15 +302,40 @@ window.Calculo = (function () {
     var fila = [];
     function incluir(codigo, nome, ch, bloco, motivo) {
       if (codigo) usados[codigo] = true;
-      if (codigo && nome) nomesUsados[normNome(nome, false)] = true;
+      if (codigo) marcarNome(nome);
       fila.push({ codigo: codigo, nome: nome, ch: ch, bloco: bloco.id, motivo: motivo, tentativa: codigo ? tentativas[codigo] || null : null });
     }
 
-    res.obrigatorias.forEach(function (o) {
-      if (o.cumpridaPor || o.emCurso) return;
-      var bloco = config.blocos.filter(function (b) { return b.id === o.bloco; })[0];
-      incluir(normCodigo(o.componente.codigo), o.componente.nome, Number(o.componente.ch) || chPadrao, bloco, "obrigatorio");
+    // Obrigatórios: só até completar o bloco. Se uma foi feita com outro código (marcada OB/EB pelo SIGAA),
+    // as horas já estão lá; na dúvida, valem primeiro as que o próprio histórico lista como pendentes.
+    var pendentesSigaa = listaDeTexto(pref.pendentesSigaa || []);
+    config.blocos.filter(function (b) { return b.tipo === "lista"; }).forEach(function (b) {
+      var faltaObrig = res.blocos[b.id].exigido - res.blocos[b.id].contado;
+      var pendentes = res.obrigatorias.filter(function (o) { return o.bloco === b.id && !o.cumpridaPor && !o.emCurso; });
+      function listada(o) { return pendentesSigaa.indexOf(normCodigo(o.componente.codigo)) >= 0 ? 0 : 1; }
+      var escolhidas = pendentes.map(function (o, i) { return { o: o, i: i }; })
+        .sort(function (x, y) { return listada(x.o) - listada(y.o) || x.i - y.i; })
+        .filter(function (x) {
+          if (faltaObrig <= 0) return false;
+          faltaObrig -= Number(x.o.componente.ch) || chPadrao;
+          return true;
+        })
+        .sort(function (x, y) { return x.i - y.i; });
+      escolhidas.forEach(function (x) {
+        var c = x.o.componente;
+        incluir(normCodigo(c.codigo), c.nome, Number(c.ch) || chPadrao, b, "obrigatorio");
+      });
     });
+    var ordemTentativas = Object.keys(tentativas).sort(function (x, y) { return chavePeriodo(tentativas[x].periodo) - chavePeriodo(tentativas[y].periodo); });
+    /* Tenta incluir um candidato; devolve a carga horária dele, ou 0 se já foi feito, recusado ou sugerido. */
+    function tentar(codigo, bloco, motivo) {
+      if (!codigo || usados[codigo]) return 0;
+      var t = tentativas[codigo];
+      if (nomeUsado(nomes[codigo]) || (t && nomeUsado(t.nome))) return 0;
+      var ch = (t && Number(t.ch)) || chPadrao;
+      incluir(codigo, nomes[codigo] || (t && t.nome) || "", ch, bloco, motivo);
+      return ch;
+    }
 
     var sobra = 0;
     var regras = config.blocos.filter(function (b) { return b.tipo === "regra"; })
@@ -303,21 +347,14 @@ window.Calculo = (function () {
       var extra = b.id === "ct" && ac ? { codigos: listaDeTexto(ac.codigos), prefixos: listaDeTexto(ac.prefixos) } : null;
       var candidatos = [];
       if (extra) listaDeTexto(pref.acObrigatorias).forEach(function (c) { candidatos.push({ codigo: c, motivo: "ac" }); });
-      Object.keys(tentativas).sort(function (x, y) { return chavePeriodo(tentativas[x].periodo) - chavePeriodo(tentativas[y].periodo); })
-        .forEach(function (c) {
-          var t = tentativas[c];
-          if (t.natureza !== "LV" && aceita(b, c, extra, t.nome)) candidatos.push({ codigo: c, motivo: "tentativa" });
-        });
+      ordemTentativas.forEach(function (c) {
+        var t = tentativas[c];
+        if (t.natureza !== "LV" && aceita(b, c, extra, t.nome)) candidatos.push({ codigo: c, motivo: "tentativa" });
+      });
       if (extra) extra.codigos.forEach(function (c) { candidatos.push({ codigo: c, motivo: "lista" }); });
       (b.codigos || []).forEach(function (c) { candidatos.push({ codigo: normCodigo(c), motivo: "lista" }); });
       candidatos.forEach(function (c) {
-        if (falta <= 0 || !c.codigo || usados[c.codigo]) return;
-        var t = tentativas[c.codigo];
-        var nome = nomes[c.codigo] || (t && t.nome) || "";
-        if (nome && nomesUsados[normNome(nome, false)]) return;
-        var ch = (t && Number(t.ch)) || chPadrao;
-        incluir(c.codigo, nome, ch, b, c.motivo);
-        falta -= ch;
+        if (falta > 0) falta -= tentar(c.codigo, b, c.motivo);
       });
       while (falta > 0) { incluir("", "", chPadrao, b, "escolha"); falta -= chPadrao; }
       sobra += -falta;
@@ -327,6 +364,8 @@ window.Calculo = (function () {
     config.blocos.filter(function (b) { return b.tipo === "livre"; }).forEach(function (b) {
       var r = res.blocos[b.id];
       var falta = r.exigido - r.contado - sobra;
+      // Qualquer componente vale aqui: aproveita os que a pessoa trancou ou em que não passou.
+      ordemTentativas.forEach(function (c) { if (falta > 0) falta -= tentar(c, b, "tentativa"); });
       while (falta > 0) { incluir("", "", chPadrao, b, "escolha"); falta -= chPadrao; }
     });
 

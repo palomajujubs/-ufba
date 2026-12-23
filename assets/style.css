@@ -11,6 +11,7 @@
   --acento-suave: #e8f1fd;
   --trilha: #dce9fb;
   --curso: #84b9f3;
+  --mais: #eb6834;
   --ok: #006c10;
   --ok-fundo: #e5f5e8;
   --aviso: #8a5a00;
@@ -36,6 +37,7 @@
     --acento-suave: #172739;
     --trilha: #1d2d44;
     --curso: #1b64be;
+    --mais: #d95926;
     --ok: #4cc764;
     --ok-fundo: #15291a;
     --aviso: #f2b84b;
@@ -261,7 +263,10 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .estatisticas small { font-size: .8rem; color: var(--texto-2); font-weight: 500; }
 
 /* medidor (barra de progresso) */
+.medidor-linha { display: flex; gap: 3px; }
 .medidor {
+  flex: 1 1 0;
+  min-width: 0;
   display: flex;
   gap: 2px;
   height: 10px;
@@ -270,6 +275,9 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
   overflow: hidden;
 }
 .medidor.grande { height: 16px; }
+/* horas além do limite: ficam depois do fim da barra */
+.m-mais { flex: 1 1 0; min-width: 8px; height: 10px; border-radius: 4px; background: var(--mais); }
+.m-mais.grande { height: 16px; }
 .medidor span { display: block; height: 100%; flex: none; }
 .medidor .m-feito { background: var(--acento); }
 .medidor .m-curso {
@@ -292,6 +300,8 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .chave.feito { background: var(--acento); }
 .chave.curso { background: repeating-linear-gradient(135deg, var(--curso) 0 3px, color-mix(in srgb, var(--curso) 70%, var(--acento)) 3px 4px); }
 .chave.trilha { background: var(--trilha); }
+.chave.mais { background: var(--mais); }
+.fez-a-mais { margin: .3rem 0 0; display: flex; align-items: center; gap: .4rem; font-size: .92rem; }
 
 .lista-blocos { list-style: none; margin: 0; padding: 0; display: grid; gap: 1.05rem; }
 .bloco-topo { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; margin-bottom: .35rem; }
@@ -314,7 +324,7 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .selo.ok { color: var(--ok); background: var(--ok-fundo); }
 .selo.curso { color: var(--acento-forte); background: var(--acento-suave); }
 
-.selo.difere { color: var(--aviso); background: var(--aviso-fundo); }
+.selo.mais { color: var(--texto); background: var(--superficie-2); border: 1px solid var(--borda); }
 .col-codigo { white-space: nowrap; }
 .nat {
   display: inline-block;
@@ -332,11 +342,11 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .tabela-sigaa th, .tabela-sigaa td { padding: .45rem .25rem; }
 .tabela-sigaa thead th { font-size: .7rem; letter-spacing: 0; }
 .tabela-sigaa th:first-child { padding-left: .6rem; }
-.tabela-sigaa .marca { position: relative; padding-right: .5rem; }
-.tabela-sigaa .selo { padding: .1rem .4rem; font-size: .76rem; }
+.tabela-sigaa th:last-child, .tabela-sigaa td:last-child { padding-right: .6rem; }
+.tabela-sigaa td { white-space: nowrap; }
+.tabela-sigaa .chave { width: .6rem; height: .6rem; margin-right: .1rem; }
 .tabela-sigaa tbody th { text-align: left; font-size: .82rem; text-transform: none; letter-spacing: 0; color: var(--texto); background: none; font-weight: 600; }
 .tabela-sigaa tbody tr:last-child th, .tabela-sigaa tbody tr:last-child td { font-weight: 700; }
-.tabela-sigaa .marca { text-align: right; width: 1%; white-space: nowrap; }
 .nota-sigaa { margin: .7rem 0 .9rem; font-size: .88rem; }
 .grupos { margin: .2rem 0 0; padding-left: 1.1rem; font-size: .88rem; }
 .contagem { font-size: .85rem; font-weight: 600; color: var(--texto-2); background: var(--superficie-2); border: 1px solid var(--borda); padding: 0 .5rem; border-radius: 999px; }
@@ -391,6 +401,7 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .cabecalho-secao .dica { margin: 0; }
 .cabecalho-secao .acoes-linha { margin-top: 0; }
 #filtro { width: 16rem; max-width: 100%; }
+#ver-nao-concluidas { padding: .15rem 0; font-size: .84rem; }
 
 .tabela-rolagem { position: relative; overflow-x: auto; margin-top: .8rem; border: 1px solid var(--borda); border-radius: 10px; }
 table { border-collapse: collapse; width: 100%; font-size: .88rem; }
@@ -522,17 +533,18 @@ tfoot input[type="text"], tfoot input[type="number"], tfoot select { background:
   .medidor { border: 1px solid CanvasText; }
   .medidor .m-feito { background: Highlight; }
   .medidor .m-curso { background: GrayText; }
+  .m-mais, .chave.mais { forced-color-adjust: none; }
 }
 
 /* ---------- impressão ---------- */
 @media print {
   body { background: #fff; color: #000; font-size: 11pt; }
-  .entrada, #painel-config, .acoes-finais, .privacidade, #filtro, .remover, tfoot, .trocar, .por-semestre, #sug-restaurar, #painel-alertas details { display: none !important; }
+  .entrada, #painel-config, .acoes-finais, .privacidade, #filtro, .remover, tfoot, .trocar, .por-semestre, #sug-restaurar, #ver-nao-concluidas, #painel-alertas details { display: none !important; }
   .cartao { box-shadow: none; break-inside: avoid; border-color: #ccc; }
   #painel-disciplinas, #painel-sugestoes { break-inside: auto; }
   .semestre { break-inside: avoid; }
   .colunas { grid-template-columns: 1.3fr 1fr; }
   td input, td select { border: 0 !important; appearance: none; -webkit-appearance: none; padding: 0; }
-  .medidor { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .medidor, .m-mais, .chave { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .topo { border: 0; }
 }
