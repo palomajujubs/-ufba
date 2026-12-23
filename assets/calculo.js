@@ -236,5 +236,120 @@ window.Calculo = (function () {
     };
   }
 
-  return { calcular: calcular, coeficiente: coeficiente, progressoAC: progressoAC, normCodigo: normCodigo, listaDeTexto: listaDeTexto, aceita: aceita, normNome: normNome };
+  /* Semestre seguinte ao último do histórico (nunca antes da próxima matrícula do calendário). */
+  function proximoSemestre(disciplinas, hoje) {
+    var ultimo = 0;
+    disciplinas.forEach(function (d) {
+      var c = chavePeriodo(d.periodo);
+      if (c !== 99999 && c > ultimo) ultimo = c;
+    });
+    var ano = Math.floor(ultimo / 10), sem = ultimo % 10;
+    var seguinte = !ultimo ? 0 : sem >= 2 ? (ano + 1) * 10 + 1 : ano * 10 + 2;
+    // Matrícula aproximada: jan–mar -> .1; abr–set -> .2; out–dez -> .1 do ano seguinte.
+    var mes = hoje.getMonth() + 1, a = hoje.getFullYear();
+    var atual = mes <= 3 ? a * 10 + 1 : mes <= 9 ? a * 10 + 2 : (a + 1) * 10 + 1;
+    return Math.max(seguinte, atual);
+  }
+
+  /*
+   * Sugere o que cursar para completar a matriz, contando como cumprido o que está em curso.
+   * Ordem: obrigatórios pendentes -> Grande Área -> Culturas -> demais optativas/livres. Em cada bloco de
+   * optativas vêm primeiro as obrigatórias da AC, depois componentes em que a pessoa já se matriculou e não
+   * concluiu, e depois as listas da matriz. Quando a lista acaba, fica uma vaga "à sua escolha".
+   *
+   * pref = { nomes: {codigo: nome}, porSemestre: n, recusadas: [codigos], acObrigatorias: texto, hoje: Date }
+   * Devolve { semestres: [{ periodo, ch, itens: [{codigo, nome, ch, bloco, motivo, tentativa}] }], total, manual }
+   */
+  function sugerir(disciplinas, config, opcoes, pref) {
+    var ac = opcoes.ac || null;
+    var res = calcular(disciplinas, config, { incluirMatriculadas: true, horasManuais: opcoes.horasManuais, ac: ac });
+    var chPadrao = Number(config.chComponente) || 60;
+    var porSemestre = Math.max(1, Number(pref.porSemestre) || 5);
+    var nomes = pref.nomes || {};
+    var usados = {}, nomesUsados = {}, tentativas = {};
+    listaDeTexto(pref.recusadas || []).forEach(function (c) { usados[c] = true; });
+
+    disciplinas.forEach(function (d) {
+      var cod = normCodigo(d.equivale || d.codigo);
+      if (CONTAM[d.status] || d.status === "matriculado") {
+        usados[cod] = usados[normCodigo(d.codigo)] = true;
+        if (d.nome) nomesUsados[normNome(d.nome, false)] = true;
+        if (nomes[cod]) nomesUsados[normNome(nomes[cod], false)] = true;
+      } else if (d.status === "reprovado" || d.status === "trancado") {
+        if (!tentativas[cod] || chavePeriodo(d.periodo) >= chavePeriodo(tentativas[cod].periodo)) tentativas[cod] = d;
+      }
+    });
+
+    var fila = [];
+    function incluir(codigo, nome, ch, bloco, motivo) {
+      if (codigo) usados[codigo] = true;
+      if (codigo && nome) nomesUsados[normNome(nome, false)] = true;
+      fila.push({ codigo: codigo, nome: nome, ch: ch, bloco: bloco.id, motivo: motivo, tentativa: codigo ? tentativas[codigo] || null : null });
+    }
+
+    res.obrigatorias.forEach(function (o) {
+      if (o.cumpridaPor || o.emCurso) return;
+      var bloco = config.blocos.filter(function (b) { return b.id === o.bloco; })[0];
+      incluir(normCodigo(o.componente.codigo), o.componente.nome, Number(o.componente.ch) || chPadrao, bloco, "obrigatorio");
+    });
+
+    var sobra = 0;
+    var regras = config.blocos.filter(function (b) { return b.tipo === "regra"; })
+      .sort(function (a, b) { return (a.id === "ct" ? 0 : 1) - (b.id === "ct" ? 0 : 1); });
+    regras.forEach(function (b) {
+      var r = res.blocos[b.id];
+      var falta = r.exigido - r.contado;
+      if (falta <= 0) return;
+      var extra = b.id === "ct" && ac ? { codigos: listaDeTexto(ac.codigos), prefixos: listaDeTexto(ac.prefixos) } : null;
+      var candidatos = [];
+      if (extra) listaDeTexto(pref.acObrigatorias).forEach(function (c) { candidatos.push({ codigo: c, motivo: "ac" }); });
+      Object.keys(tentativas).sort(function (x, y) { return chavePeriodo(tentativas[x].periodo) - chavePeriodo(tentativas[y].periodo); })
+        .forEach(function (c) {
+          var t = tentativas[c];
+          if (t.natureza !== "LV" && aceita(b, c, extra, t.nome)) candidatos.push({ codigo: c, motivo: "tentativa" });
+        });
+      if (extra) extra.codigos.forEach(function (c) { candidatos.push({ codigo: c, motivo: "lista" }); });
+      (b.codigos || []).forEach(function (c) { candidatos.push({ codigo: normCodigo(c), motivo: "lista" }); });
+      candidatos.forEach(function (c) {
+        if (falta <= 0 || !c.codigo || usados[c.codigo]) return;
+        var t = tentativas[c.codigo];
+        var nome = nomes[c.codigo] || (t && t.nome) || "";
+        if (nome && nomesUsados[normNome(nome, false)]) return;
+        var ch = (t && Number(t.ch)) || chPadrao;
+        incluir(c.codigo, nome, ch, b, c.motivo);
+        falta -= ch;
+      });
+      while (falta > 0) { incluir("", "", chPadrao, b, "escolha"); falta -= chPadrao; }
+      sobra += -falta;
+    });
+
+    // O que passar da carga dos blocos acima conta como livre.
+    config.blocos.filter(function (b) { return b.tipo === "livre"; }).forEach(function (b) {
+      var r = res.blocos[b.id];
+      var falta = r.exigido - r.contado - sobra;
+      while (falta > 0) { incluir("", "", chPadrao, b, "escolha"); falta -= chPadrao; }
+    });
+
+    // Distribui nos semestres sem juntar partes da mesma sequência (ex.: "I" e "II").
+    var semestres = [], periodo = proximoSemestre(disciplinas, pref.hoje || new Date());
+    var totalItens = fila.length;
+    while (fila.length) {
+      var sem = { periodo: Math.floor(periodo / 10) + "." + (periodo % 10), ch: 0, itens: [] }, bases = {};
+      for (var i = 0; i < fila.length && sem.itens.length < porSemestre;) {
+        var base = fila[i].nome ? normNome(fila[i].nome, true) : "";
+        if (base && bases[base]) { i++; continue; }
+        if (base) bases[base] = true;
+        sem.ch += fila[i].ch;
+        sem.itens.push(fila.splice(i, 1)[0]);
+      }
+      semestres.push(sem);
+      periodo = periodo % 10 === 1 ? periodo + 1 : periodo + 9;
+    }
+
+    var manual = config.blocos.filter(function (b) { return b.tipo === "manual"; })
+      .reduce(function (t, b) { return t + Math.max(0, res.blocos[b.id].exigido - res.blocos[b.id].contado); }, 0);
+    return { semestres: semestres, total: totalItens, manual: manual };
+  }
+
+  return { calcular: calcular, sugerir: sugerir, coeficiente: coeficiente, progressoAC: progressoAC, normCodigo: normCodigo, listaDeTexto: listaDeTexto, aceita: aceita, normNome: normNome };
 })();

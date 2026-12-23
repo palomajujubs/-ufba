@@ -2,7 +2,6 @@
   "use strict";
 
   var CHAVE = "integralizacao-bict-v1";
-  var POR_SEMESTRE = 5;
   var STATUS = [
     { id: "aprovado", nome: "Aprovado" },
     { id: "dispensado", nome: "Dispensado / aproveitado" },
@@ -52,6 +51,7 @@
       percurso: { tipo: "grande", area: "", prefixos: "", codigos: "", obrigatorias: "", ch: 544 },
       horas: { ac: 0, ext: 0 },
       incluirCursando: true,
+      sugestao: { porSemestre: 5, recusadas: [] },
       leitura: null
     };
   }
@@ -216,7 +216,7 @@
       if (b.tipo === "manual") faltaManual += falta; else faltaDisciplinas += falta;
     });
     var nComp = Math.ceil(faltaDisciplinas / chComp());
-    var nSem = Math.ceil(nComp / POR_SEMESTRE);
+    var nSem = Math.ceil(nComp / estado.sugestao.porSemestre);
     var estimativa;
     if (faltaDisciplinas <= 0 && faltaManual <= 0) {
       estimativa = temCursando
@@ -225,7 +225,7 @@
     } else {
       var partes = [];
       if (faltaDisciplinas > 0) {
-        partes.push("cerca de <strong>" + nComp + " componente" + (nComp > 1 ? "s" : "") + " de " + chComp() + "\u00A0h</strong> (≈ " + nSem + " semestre" + (nSem > 1 ? "s" : "") + " com " + POR_SEMESTRE + " componentes)");
+        partes.push("cerca de <strong>" + nComp + " componente" + (nComp > 1 ? "s" : "") + " de " + chComp() + "\u00A0h</strong> (≈ " + nSem + " semestre" + (nSem > 1 ? "s" : "") + " com " + estado.sugestao.porSemestre + " por semestre)");
       }
       if (faltaManual > 0) partes.push("<strong>" + h(faltaManual) + "</strong> de atividades complementares/extensão");
       estimativa = (temCursando ? "Depois dos componentes em curso, ainda faltarão " : "Faltam ") + partes.join(" e ") + ".";
@@ -292,6 +292,54 @@
       html += '<p class="dica excedente">' + h(res.excedente) + " cursadas além do exigido não entram na conta. Até 120\u00A0h de componentes cursados além da carga mínima podem valer como Atividades Complementares (Res. 01/2009 da Congregação do IHAC): marque-os em <em>Contar em → Atividades complementares</em>.</p>";
     }
     $("painel-blocos").innerHTML = html;
+  }
+
+  /* Sugestão do que cursar nos próximos semestres (Calculo.sugerir). */
+  function renderSugestoes() {
+    var pref = estado.sugestao;
+    var s = Calculo.sugerir(estado.disciplinas, estado.config, opcoesCalculo(true), {
+      nomes: window.NOMES_COMPONENTES || {},
+      porSemestre: pref.porSemestre,
+      recusadas: pref.recusadas,
+      acObrigatorias: estado.percurso.obrigatorias
+    });
+    var ct = blocoPorId("ct");
+    var temEmCurso = estado.disciplinas.some(function (d) { return d.status === "matriculado"; });
+    var opcoes = [1, 2, 3, 4, 5, 6, 7, 8].map(function (n) {
+      return '<option value="' + n + '"' + (n === Number(pref.porSemestre) ? " selected" : "") + ">" + n + "</option>";
+    }).join("");
+
+    var html = '<div class="cabecalho-sugestoes"><h2>Sugestão para os próximos semestres</h2>' +
+      (s.total ? '<label class="por-semestre">Componentes por semestre <select id="sug-por-semestre">' + opcoes + "</select></label>" : "") + "</div>";
+    if (!s.total) {
+      html += "<p>" + (temEmCurso ? "Passando no que está em curso, não falta" : "Não falta") + " nenhum componente da matriz." +
+        (s.manual > 0 ? " Restam <strong>" + h(s.manual) + "</strong> de atividades complementares/extensão." : "") + "</p>";
+      $("painel-sugestoes").innerHTML = html;
+      return;
+    }
+
+    html += '<p class="dica intro-sugestoes">' + (temEmCurso ? "Considera que você vai passar no que está cursando. " : "") +
+      "Primeiro os obrigatórios, depois a Grande Área, as Culturas e as livres." +
+      (s.manual > 0 ? " Em paralelo, faltam <strong>" + h(s.manual) + "</strong> de atividades complementares/extensão." : "") + "</p>";
+    html += '<div class="semestres">' + s.semestres.map(function (sem) {
+      return '<section class="semestre"><h3>' + esc(sem.periodo) + ' <span class="contagem">' + h(sem.ch) + "</span></h3><ul>" +
+        sem.itens.map(function (it) {
+          var bloco = blocoPorId(it.bloco);
+          var nome = it.nome || (it.codigo ? "Componente " + it.codigo : bloco.tipo === "livre" ? "Optativa ou livre à sua escolha" : bloco.curto + " à sua escolha");
+          var info = it.motivo === "ac" ? "Obrigatória da sua AC" : it.motivo === "escolha" ? "" : bloco.curto;
+          if (it.tentativa) {
+            info += " · " + (it.tentativa.status === "trancado" ? "você trancou" : "você não passou") + (it.tentativa.periodo ? " em " + esc(it.tentativa.periodo) : "");
+          }
+          var trocavel = it.motivo === "lista" || it.motivo === "tentativa";
+          return '<li><span class="cod">' + (it.codigo ? esc(it.codigo) : "—") + '</span><span class="nome">' + esc(nome) + "</span>" +
+            '<span class="info">' + (info ? info + " · " : "") + h(it.ch) + "</span>" +
+            (trocavel ? '<button type="button" class="botao-texto trocar" data-trocar="' + esc(it.codigo) + '" aria-label="Trocar ' + esc(it.codigo) + ' por outra sugestão">Trocar</button>' : "") + "</li>";
+        }).join("") + "</ul></section>";
+    }).join("") + "</div>";
+    html += '<p class="dica">São só sugestões: muitos códigos HAC vêm do Quadro Curricular de 2010 e podem não ser mais ofertados. Confira oferta, horário e pré-requisitos no SIGAA; se não houver, clique em <em>Trocar</em>.' +
+      (ct && (ct.prefixos || []).length ? " Também valem na Grande Área componentes com código " + esc(ct.prefixos.join(", ")) + "." : "") + "</p>";
+    if (pref.recusadas.length) html += '<button type="button" class="botao-texto" id="sug-restaurar">Voltar às sugestões iniciais</button>';
+    $("painel-sugestoes").innerHTML = html;
   }
 
   function renderObrigatorias(res) {
@@ -369,25 +417,47 @@
     };
     var rotulos = { obrig: "Obrigatórias", opt: "Optativos", comp: "Complementares", ext: "Extensão", livre: "Livres", total: "Total" };
     var colunas = q.colunas && q.colunas.length === q.integralizado.length ? q.colunas : ["obrig", "opt", "comp", "total"];
+    function n(v) { return Math.round(v).toLocaleString("pt-BR"); }
+    var acimaDoLimite = false, semExplicacao = false;
     var linhas = colunas.map(function (c) {
       var sigaa = valorDoQuadro(q, "integralizado", c);
       var exigido = valorDoQuadro(q, "exigido", c);
       var nosso = site[c];
-      var bate = nosso === undefined ? null : nosso === sigaa;
+      var marca = "";
+      if (nosso !== undefined && nosso === sigaa) {
+        marca = '<span class="selo ok" title="Igual ao SIGAA">' + ICONE_OK + '<span class="visualmente-oculto">igual</span></span>';
+      } else if (nosso !== undefined && (c === "opt" || c === "total") && res.excedente > 0 && nosso + res.excedente === sigaa) {
+        // A diferença é exatamente o que passou do limite dos blocos: não é erro.
+        acimaDoLimite = true;
+        marca = '<span class="selo curso" title="' + h(res.excedente) + ' acima do limite dos blocos">+' + h(res.excedente) + "</span>";
+      } else if (nosso !== undefined) {
+        semExplicacao = true;
+        marca = '<span class="selo difere" title="Diferente do SIGAA">difere</span>';
+      }
       return "<tr><th scope=\"row\">" + (rotulos[c] || c) + "</th>" +
-        '<td class="num">' + (exigido === null ? "—" : h(exigido)) + "</td>" +
-        '<td class="num">' + h(sigaa) + "</td>" +
-        '<td class="num">' + (nosso === undefined ? "—" : h(nosso)) + "</td>" +
-        '<td class="marca">' + (bate === null ? "" : bate ? '<span class="selo ok" title="Igual ao SIGAA">' + ICONE_OK + "igual</span>" : '<span class="selo difere" title="Diferente do SIGAA">difere</span>') + "</td></tr>";
+        '<td class="num">' + (exigido === null ? "—" : n(exigido)) + "</td>" +
+        '<td class="num">' + n(sigaa) + "</td>" +
+        '<td class="num">' + (nosso === undefined ? "—" : n(nosso)) + "</td>" +
+        '<td class="marca">' + marca + "</td></tr>";
     }).join("");
+    var notas = "";
+    if (acimaDoLimite) {
+      var faltando = blocos.filter(function (b) { return b.tipo === "regra" && res.blocos[b.id].contado < res.blocos[b.id].exigido; })
+        .map(function (b) { return "<strong>" + esc(b.nome) + "</strong> (faltam " + h(res.blocos[b.id].exigido - res.blocos[b.id].contado) + ")"; });
+      notas += '<p class="nota-sigaa"><strong>' + h(res.excedente) + " acima do limite.</strong> Não é erro: o SIGAA soma todas as optativas que você fez, e este site para de contar quando um bloco enche." +
+        (faltando.length ? " Essas horas não substituem o que falta em " + faltando.join(" e ") + "." : "") + "</p>";
+    }
+    if (semExplicacao) {
+      notas += '<p class="nota-sigaa">Onde aparece “difere”, confira na tabela a carga horária, a situação e o bloco de cada disciplina, e as horas complementares que você informou.</p>';
+    }
     var grupos = (leitura.grupos || []).map(function (g) {
       var feito = Math.max(0, g.minimo - g.pendente);
       return "<li><strong>" + esc(g.nome) + "</strong>: " + h(feito) + " de " + h(g.minimo) + " (faltam " + h(g.pendente) + ")</li>";
     }).join("");
     painel.hidden = false;
     painel.innerHTML = "<h2>Conferência com o SIGAA</h2>" +
-      '<div class="tabela-rolagem"><table class="tabela-sigaa"><thead><tr><th scope="col"></th><th scope="col" class="num">Exigido</th><th scope="col" class="num">SIGAA</th><th scope="col" class="num">Este site</th><th scope="col"><span class="visualmente-oculto">Confere</span></th></tr></thead><tbody>' +
-      linhas + "</tbody></table></div>" +
+      '<div class="tabela-rolagem"><table class="tabela-sigaa"><thead><tr><th scope="col">Horas</th><th scope="col" class="num">Exigido</th><th scope="col" class="num">SIGAA</th><th scope="col" class="num">Este site</th><th scope="col"><span class="visualmente-oculto">Confere</span></th></tr></thead><tbody>' +
+      linhas + "</tbody></table></div>" + notas +
       (grupos ? '<p class="rotulo">Grupos de optativas pendentes no SIGAA</p><ul class="grupos">' + grupos + "</ul>" : "") +
       '<p class="dica">“SIGAA” é o integralizado do quadro de carga horária do seu histórico; “Este site” é o cálculo daqui (sem as disciplinas em curso).</p>';
   }
@@ -645,6 +715,7 @@
     renderAC();
     renderAlertas(res, proj);
     renderSigaa(res);
+    renderSugestoes();
     atualizarDestinos(res, proj);
   }
 
@@ -691,6 +762,30 @@
     });
     $("botao-exemplo").addEventListener("click", function () {
       aplicarLeitura(Parser.analisar(window.HISTORICO_EXEMPLO), "histórico de exemplo (fictício)");
+    });
+
+    // Sugestões (o painel é redesenhado a cada mudança; os eventos ficam no contêiner)
+    $("painel-sugestoes").addEventListener("change", function (e) {
+      if (e.target.id !== "sug-por-semestre") return;
+      estado.sugestao.porSemestre = Number(e.target.value) || 5;
+      salvar(); atualizar();
+      $("sug-por-semestre").focus();
+    });
+    $("painel-sugestoes").addEventListener("click", function (e) {
+      var botao = e.target.closest("button");
+      if (!botao) return;
+      if (botao.id === "sug-restaurar") {
+        estado.sugestao.recusadas = [];
+        salvar(); atualizar();
+        $("sug-por-semestre").focus();
+        return;
+      }
+      if (!botao.dataset.trocar) return;
+      var indice = Array.prototype.indexOf.call(this.querySelectorAll("[data-trocar]"), botao);
+      estado.sugestao.recusadas.push(botao.dataset.trocar);
+      salvar(); atualizar();
+      var botoes = this.querySelectorAll("[data-trocar]");
+      (botoes[Math.min(indice, botoes.length - 1)] || $("sug-por-semestre")).focus();
     });
 
     // Percurso

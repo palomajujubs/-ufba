@@ -22,7 +22,8 @@ O site é estático (HTML, CSS e JavaScript puro, sem build) e roda inteiro no n
 
 - Usa a marcação do próprio SIGAA: componente **LV** (livre) só conta em "Demais optativas e livres", **OB/EB** contam como obrigatório e **EC** como atividade complementar.
 - Reconhece os códigos novos do SIGAA (`GHAC0007`, `GMUS0054`...) pela unidade e pelo nome (ex.: `GHAC0007` = Ação e Mediação Cultural através das Artes).
-- Compara o resultado com o quadro "Carga Horária Integralizados/Pendentes" do histórico e com os grupos de optativas pendentes (ex.: "Optativa da Grande Área, CH mínima 720 h").
+- Compara o resultado com o quadro "Carga Horária Integralizados/Pendentes" do histórico e com os grupos de optativas pendentes (ex.: "Optativa da Grande Área, CH mínima 720 h"), e explica quando a diferença são horas de optativas acima do limite dos blocos.
+- Sugere o que cursar nos **próximos semestres**: obrigatórios pendentes, Grande Área, Culturas e livres, nessa ordem, com a quantidade de componentes por semestre que você escolher e um botão para trocar cada sugestão. As listas vêm em boa parte do quadro de 2010: confira oferta, horário e pré-requisitos no SIGAA.
 - Mostra o total integralizado, a projeção com as disciplinas em curso, o CR e quantos componentes ainda faltam.
 - Acompanha o percurso por **Área de Concentração** (os componentes da AC contam como Optativas da Grande Área).
 - Avisa sobre componentes HAC fora das listas oficiais (que devem ser consultados no Colegiado).

@@ -207,6 +207,12 @@
 
   window.CURRICULO_PADRAO = window.MATRIZES.atual;
 
+  /* Código -> nome dos componentes das listas acima (usado nas sugestões de próximos semestres). */
+  window.NOMES_COMPONENTES = {};
+  [OBRIGATORIOS, HUMANISTICA.componentes, ARTISTICA.componentes, GRANDE_AREA.componentes].forEach(function (lista) {
+    lista.forEach(function (c) { if (c[0]) window.NOMES_COMPONENTES[c[0]] = c[1]; });
+  });
+
   /*
    * Áreas de Concentração (AC) do BI-C&T. Pelo Quadro Curricular, os componentes de uma AC aprovada
    * contam no bloco da Grande Área, qualquer que seja o código. Os códigos e prefixos abaixo são apenas
