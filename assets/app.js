@@ -56,6 +56,10 @@
     };
   }
 
+  /* Versão do leitor de histórico: dados lidos por um leitor mais antigo devem ser lidos de novo. */
+  var VERSAO_LEITOR = 2;
+  var avisoAtualizacao = "";
+
   function carregar() {
     try {
       var bruto = localStorage.getItem(CHAVE);
@@ -64,7 +68,19 @@
       var base = novoEstado();
       Object.keys(base).forEach(function (k) { if (e[k] === undefined) e[k] = base[k]; });
       if (!window.MATRIZES[e.matrizId]) e.matrizId = "atual";
+      var matrizAntiga = e.config && (e.config.versao || 0) < window.CURRICULO_PADRAO.versao;
+      if (matrizAntiga) {
+        // A estrutura da matriz mudou: a salva (mesmo alterada) é de uma versão anterior do site.
+        e.matrizId = "atual";
+        e.configPersonalizada = false;
+      }
       if (!e.configPersonalizada || !e.config || !Array.isArray(e.config.blocos)) e.config = clone(window.MATRIZES[e.matrizId]);
+      var leituraAntiga = e.disciplinas && e.disciplinas.length && e.leitura && (e.leitura.versaoLeitor || 0) < VERSAO_LEITOR;
+      if (leituraAntiga) {
+        avisoAtualizacao = "O site foi atualizado e esta tabela foi lida pela versão anterior. Envie o histórico de novo para ler os nomes, a natureza (OB/OP/LV) e o quadro do SIGAA.";
+      } else if (matrizAntiga) {
+        avisoAtualizacao = "O site foi atualizado: a matriz agora segue o currículo atual do SIGAA (2.400 h).";
+      }
       return e;
     } catch (err) {
       return null;
@@ -143,7 +159,8 @@
       resumo: r.resumo || [],
       quadro: r.quadro || null,
       grupos: r.grupos || [],
-      cr: typeof r.cr === "number" ? r.cr : null
+      cr: typeof r.cr === "number" ? r.cr : null,
+      versaoLeitor: VERSAO_LEITOR
     };
     salvar();
     renderTudo();
@@ -824,7 +841,9 @@
 
   ligarEventos();
   renderTudo();
-  if (estado.disciplinas.length) {
+  if (avisoAtualizacao) {
+    mensagem(avisoAtualizacao, "aviso");
+  } else if (estado.disciplinas.length) {
     mensagem("Dados recuperados deste navegador" + (estado.leitura && estado.leitura.origem ? " (" + estado.leitura.origem + ")" : "") + ".", "ok");
   }
   // Pré-carrega o leitor de PDF em segundo plano para a leitura ser mais rápida.

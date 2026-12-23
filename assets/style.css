@@ -158,6 +158,7 @@ main {
 .mensagem { margin: .8rem 0 0; font-size: .9rem; min-height: 1.2em; color: var(--texto-2); }
 .mensagem.ok { color: var(--ok); }
 .mensagem.erro { color: var(--perigo); }
+.mensagem.aviso { color: var(--aviso); font-weight: 600; }
 
 /* ---------- formulários ---------- */
 .rotulo {
